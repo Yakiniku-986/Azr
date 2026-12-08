@@ -1,5 +1,6 @@
 pub mod appcat;
 pub mod controls;
+pub mod deck;
 pub mod dock;
 pub mod genie;
 pub mod hud;
@@ -20,11 +21,10 @@ pub mod settings_layout;
 pub mod spotlight;
 pub mod stage;
 pub mod symbols;
-pub mod deck;
 pub mod theme;
-pub mod wallpalette;
 pub mod trash;
 pub mod visibility;
+pub mod wallpalette;
 pub mod widgets;
 
 pub mod shortcuts;

@@ -150,9 +150,15 @@ mod tests {
             [30, 170, 160],
         ]));
         let [fill, edge, text, accent] = p;
-        assert!(hue_gap(hsl(fill).0, 228.0) < 20.0, "fill keeps the blue: {fill:?}");
+        assert!(
+            hue_gap(hsl(fill).0, 228.0) < 20.0,
+            "fill keeps the blue: {fill:?}"
+        );
         let (eh, ah) = (hsl(edge).0, hsl(accent).0);
-        assert!(hue_gap(eh, 32.0) < 20.0 || hue_gap(eh, 176.0) < 20.0, "edge {edge:?}");
+        assert!(
+            hue_gap(eh, 32.0) < 20.0 || hue_gap(eh, 176.0) < 20.0,
+            "edge {edge:?}"
+        );
         assert!(hue_gap(eh, ah) >= 50.0, "accent differs: {accent:?}");
         for c in [edge, text, accent] {
             assert!(contrast(c, fill) >= 4.5, "{c:?} on {fill:?}");
@@ -175,7 +181,10 @@ mod tests {
             let (h, s, l) = hsl(c);
             let back = rgb(h, s, l);
             for i in 0..3 {
-                assert!((back[i] as i32 - c[i] as i32).abs() <= 1, "{c:?} -> {back:?}");
+                assert!(
+                    (back[i] as i32 - c[i] as i32).abs() <= 1,
+                    "{c:?} -> {back:?}"
+                );
             }
         }
     }

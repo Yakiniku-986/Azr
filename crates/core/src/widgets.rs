@@ -403,7 +403,13 @@ pub fn ascii_clock(hour: u32, minute: u32, rows: usize) -> Vec<Vec<(char, AsciiL
                 put(&mut g, c - 1, r, '1', AsciiLayer::Numeral);
                 put(&mut g, c, r, '2', AsciiLayer::Numeral);
             }
-            3 | 6 | 9 => put(&mut g, c, r, char::from(b'0' + h as u8), AsciiLayer::Numeral),
+            3 | 6 | 9 => put(
+                &mut g,
+                c,
+                r,
+                char::from(b'0' + h as u8),
+                AsciiLayer::Numeral,
+            ),
             _ => put(&mut g, c, r, 'o', AsciiLayer::Numeral),
         }
     }

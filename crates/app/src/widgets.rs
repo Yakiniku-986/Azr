@@ -1149,7 +1149,11 @@ impl Mgr {
             Kind::Battery => match sys::battery() {
                 Some((pct, charging)) => {
                     let n_ring = (58.0 * d).round() as u32;
-                    let ring_c = if pct <= 20 && !charging { hue(RED) } else { hue(GREEN) };
+                    let ring_c = if pct <= 20 && !charging {
+                        hue(RED)
+                    } else {
+                        hue(GREEN)
+                    };
                     let track = if fg[0] > 128 {
                         [255, 255, 255, 46]
                     } else {

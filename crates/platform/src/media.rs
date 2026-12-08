@@ -502,12 +502,21 @@ mod tests {
     #[test]
     fn only_spotify_and_youtube_players_are_shown() {
         assert!(allowed("Spotify.exe", || false));
-        assert!(allowed("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", || false));
+        assert!(allowed(
+            "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+            || false
+        ));
         assert!(allowed("com.github.th-ch.youtube-music", || false));
-        assert!(allowed("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", || false));
+        assert!(allowed(
+            "Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod",
+            || false
+        ));
         assert!(allowed("Chrome", || true));
         assert!(!allowed("Chrome", || false));
         assert!(!allowed("Riot Client", || true));
-        assert!(!allowed("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", || true));
+        assert!(!allowed(
+            "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
+            || true
+        ));
     }
 }

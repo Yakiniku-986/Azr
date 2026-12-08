@@ -2346,29 +2346,32 @@ impl Bar {
                 v.pop(); // trailing separator
                 v
             }
-            LOGO => self.theme_items().into_iter().chain([
-                a(100, &prefs::tr("About This PC")),
-                Item::separator(),
-                a(101, &prefs::tr("System Settings…")),
-                a(102, &prefs::tr("Microsoft Store…")),
-                Item::separator(),
-                a(103, &prefs::tr("Azr Settings…")),
-                a(105, &prefs::tr("Apps")).with_accel(&crate::launchpad::shortcut_label()),
-                a(106, &prefs::tr("Overview")).with_accel(
-                    &crate::shortcuts::active_label(azr_core::shortcuts::Command::Overview)
-                        .unwrap_or_default(),
-                ),
-                a(108, &prefs::tr("Open Task Manager")),
-                a(104, &prefs::tr("Force Quit Azr")),
-                Item::separator(),
-                a(110, &prefs::tr("Sleep")),
-                a(111, &prefs::tr("Restart…")),
-                a(112, &prefs::tr("Shut Down…")),
-                Item::separator(),
-                a(113, &prefs::tr("Lock Screen")),
-                a(114, &prefs::tr("Log Out…")),
-            ])
-            .collect(),
+            LOGO => self
+                .theme_items()
+                .into_iter()
+                .chain([
+                    a(100, &prefs::tr("About This PC")),
+                    Item::separator(),
+                    a(101, &prefs::tr("System Settings…")),
+                    a(102, &prefs::tr("Microsoft Store…")),
+                    Item::separator(),
+                    a(103, &prefs::tr("Azr Settings…")),
+                    a(105, &prefs::tr("Apps")).with_accel(&crate::launchpad::shortcut_label()),
+                    a(106, &prefs::tr("Overview")).with_accel(
+                        &crate::shortcuts::active_label(azr_core::shortcuts::Command::Overview)
+                            .unwrap_or_default(),
+                    ),
+                    a(108, &prefs::tr("Open Task Manager")),
+                    a(104, &prefs::tr("Force Quit Azr")),
+                    Item::separator(),
+                    a(110, &prefs::tr("Sleep")),
+                    a(111, &prefs::tr("Restart…")),
+                    a(112, &prefs::tr("Shut Down…")),
+                    Item::separator(),
+                    a(113, &prefs::tr("Lock Screen")),
+                    a(114, &prefs::tr("Log Out…")),
+                ])
+                .collect(),
             APP => {
                 let name = self.app_label();
                 vec![
@@ -2467,13 +2470,21 @@ impl Bar {
         let current = prefs::get().ui_theme as usize;
         let names = std::iter::once(azr_core::theme::CLASSIC_NAME)
             .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
-            .chain(prefs::get().wall_palette.map(|_| azr_core::theme::WALLPAPER_NAME));
+            .chain(
+                prefs::get()
+                    .wall_palette
+                    .map(|_| azr_core::theme::WALLPAPER_NAME),
+            );
         let mut items = vec![Item::heading(&prefs::tr("Theme"))];
         for (i, name) in names.enumerate() {
             let mark = if i == current { "\u{2713} " } else { "    " };
             items.push(Item::action(THEME_CMD + i, &format!("{mark}{name}"), true));
         }
-        items.push(Item::action(WALL_CMD, prefs::tr("Wallpapers\u{2026}"), true));
+        items.push(Item::action(
+            WALL_CMD,
+            prefs::tr("Wallpapers\u{2026}"),
+            true,
+        ));
         items.push(Item::separator());
         items
     }

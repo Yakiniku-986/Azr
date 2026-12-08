@@ -1,4 +1,4 @@
-﻿//! Whole-desktop colour themes: one palette restyles the bar, dock, notch,
+//! Whole-desktop colour themes: one palette restyles the bar, dock, notch,
 //! menus and panels. Theme 0 is Azr's classic glass look.
 
 use crate::iconplate::TINT_CUSTOM;
@@ -35,13 +35,55 @@ const fn t(
 
 /// Selectable themes; `ui_theme = i + 1` picks `THEMES[i]`.
 pub const THEMES: [Theme; 7] = [
-    t("Retro Sunset", [40, 36, 32], [196, 164, 120], [221, 199, 161], [152, 178, 124]),
-    t("Gruvbox", [40, 40, 40], [215, 153, 33], [235, 219, 178], [184, 187, 38]),
-    t("Nord", [46, 52, 64], [136, 192, 208], [216, 222, 233], [163, 190, 140]),
-    t("Catppuccin", [30, 30, 46], [203, 166, 247], [205, 214, 244], [166, 227, 161]),
-    t("Tokyo Night", [26, 27, 38], [122, 162, 247], [192, 202, 245], [158, 206, 106]),
-    t("Ros\u{e9} Pine", [25, 23, 36], [235, 188, 186], [224, 222, 244], [156, 207, 216]),
-    t("Everforest", [45, 53, 59], [167, 192, 128], [211, 198, 170], [131, 192, 146]),
+    t(
+        "Retro Sunset",
+        [40, 36, 32],
+        [196, 164, 120],
+        [221, 199, 161],
+        [152, 178, 124],
+    ),
+    t(
+        "Gruvbox",
+        [40, 40, 40],
+        [215, 153, 33],
+        [235, 219, 178],
+        [184, 187, 38],
+    ),
+    t(
+        "Nord",
+        [46, 52, 64],
+        [136, 192, 208],
+        [216, 222, 233],
+        [163, 190, 140],
+    ),
+    t(
+        "Catppuccin",
+        [30, 30, 46],
+        [203, 166, 247],
+        [205, 214, 244],
+        [166, 227, 161],
+    ),
+    t(
+        "Tokyo Night",
+        [26, 27, 38],
+        [122, 162, 247],
+        [192, 202, 245],
+        [158, 206, 106],
+    ),
+    t(
+        "Ros\u{e9} Pine",
+        [25, 23, 36],
+        [235, 188, 186],
+        [224, 222, 244],
+        [156, 207, 216],
+    ),
+    t(
+        "Everforest",
+        [45, 53, 59],
+        [167, 192, 128],
+        [211, 198, 170],
+        [131, 192, 146],
+    ),
 ];
 
 pub const CLASSIC_NAME: &str = "Classic (Azr glass)";
@@ -251,11 +293,19 @@ mod tests {
         let mut s = Settings::default();
         apply(&mut s, WALLPAPER);
         assert_eq!(s.ui_theme, 0, "no palette yet: nothing to switch to");
-        let p = [[10, 12, 30], [200, 120, 40], [230, 220, 210], [60, 180, 170]];
+        let p = [
+            [10, 12, 30],
+            [200, 120, 40],
+            [230, 220, 210],
+            [60, 180, 170],
+        ];
         apply_wallpaper(&mut s, p);
         assert_eq!(s.ui_theme, WALLPAPER);
         let th = active(&s).unwrap();
-        assert_eq!((th.fill, th.edge, th.text, th.accent), (p[0], p[1], p[2], p[3]));
+        assert_eq!(
+            (th.fill, th.edge, th.text, th.accent),
+            (p[0], p[1], p[2], p[3])
+        );
         assert_eq!(s.tint(), p[1]);
         let q = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]];
         apply_wallpaper(&mut s, q);

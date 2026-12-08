@@ -426,7 +426,16 @@ impl Picker {
             .unwrap_or_default();
         let label = Self::fit(&name, 12.5 * u, 700, cw - 20.0 * u);
         let name_y = pad + th + 9.0 * u;
-        self.text(&root, &label, 12.5 * u, 700, pal.text, 10.0 * u, name_y, 1.0);
+        self.text(
+            &root,
+            &label,
+            12.5 * u,
+            700,
+            pal.text,
+            10.0 * u,
+            name_y,
+            1.0,
+        );
         let chip = 15.0 * u;
         let chips_y = name_y + 24.0 * u;
         let mut chips = Vec::new();
@@ -439,7 +448,16 @@ impl Picker {
             )?);
         }
         let meta = meta_of(&path);
-        self.text(&root, &meta, 10.0 * u, 500, pal.text, 10.0 * u, ch - 24.0 * u, 0.55);
+        self.text(
+            &root,
+            &meta,
+            10.0 * u,
+            500,
+            pal.text,
+            10.0 * u,
+            ch - 24.0 * u,
+            0.55,
+        );
         Ok(Card {
             path,
             name,
@@ -521,16 +539,38 @@ impl Picker {
         let u = self.deck.u;
         let pal = self.pal;
         let (x, y) = (44.0 * u, 40.0 * u);
-        self.text(&self.header, "WALLPAPERS", 12.0 * u, 700, pal.edge, x, y, 1.0);
-        let name = Self::fit(&card.name, 26.0 * u, 700, self.deck.w * 0.5);
-        self.text(&self.header, &name, 26.0 * u, 700, pal.text, x, y + 20.0 * u, 1.0);
-        let count = format!(
-            "{} / {}   {}",
-            self.front + 1,
-            self.cards.len(),
-            card.meta
+        self.text(
+            &self.header,
+            "WALLPAPERS",
+            12.0 * u,
+            700,
+            pal.edge,
+            x,
+            y,
+            1.0,
         );
-        self.text(&self.header, &count, 12.0 * u, 600, pal.accent, x, y + 58.0 * u, 1.0);
+        let name = Self::fit(&card.name, 26.0 * u, 700, self.deck.w * 0.5);
+        self.text(
+            &self.header,
+            &name,
+            26.0 * u,
+            700,
+            pal.text,
+            x,
+            y + 20.0 * u,
+            1.0,
+        );
+        let count = format!("{} / {}   {}", self.front + 1, self.cards.len(), card.meta);
+        self.text(
+            &self.header,
+            &count,
+            12.0 * u,
+            600,
+            pal.accent,
+            x,
+            y + 58.0 * u,
+            1.0,
+        );
         let hint = "\u{2190} \u{2192} browse   enter set   r random   space peek   esc close";
         let st = Style {
             px: (11.0 * u).round() as i32,
@@ -600,7 +640,9 @@ impl Picker {
 
     fn request_big(&mut self) {
         let i = self.front;
-        let Some(card) = self.cards.get(i) else { return };
+        let Some(card) = self.cards.get(i) else {
+            return;
+        };
         let path = card.path.clone();
         let px = (self.deck.w.max(self.deck.h) as u32).min(2560);
         let tx = self.bigs.0.clone();
@@ -705,7 +747,9 @@ impl Picker {
         if self.choosing.is_some() {
             return;
         }
-        let Some(card) = self.cards.get(i) else { return };
+        let Some(card) = self.cards.get(i) else {
+            return;
+        };
         let path = card.path.clone();
         let palette = card.palette.or_else(|| {
             wic::decode_file_fit(&path.to_string_lossy(), THUMB_PX)
@@ -774,9 +818,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_TIMER if wp.0 == T_ANIM => {
             let state = with(|p| {
                 let busy = p.layout();
-                (busy, p.choosing.is_some_and(|(_, t)| {
-                    t.elapsed().as_secs_f32() * 1000.0 >= CHOOSE_MS
-                }))
+                (
+                    busy,
+                    p.choosing
+                        .is_some_and(|(_, t)| t.elapsed().as_secs_f32() * 1000.0 >= CHOOSE_MS),
+                )
             });
             match state {
                 Some((_, true)) => close(),
