@@ -35,6 +35,7 @@ const T_FS: usize = 4;
 const T_SIG: usize = 5;
 const T_INPUT: usize = 7;
 const T_MENU_SWITCH: usize = 6;
+const T_DESK: usize = 16;
 const BAR_W: i32 = 600;
 const APP_W: i32 = 800;
 
@@ -54,6 +55,14 @@ const STAGEI: u32 = 15;
 const DESKTOP: u32 = 16;
 const TRAY: u32 = 17;
 const INPUT_LANG: u32 = 18;
+const TERM: u32 = 19;
+/// Desktop switcher buttons: `WS0 + i` is virtual desktop `i`.
+const WS0: u32 = 30;
+const WS_MAX: usize = 20;
+const WS_CMD: usize = 900;
+const WS_NEW: usize = 950;
+const WS_CLOSE: usize = 951;
+const WS_OVERVIEW: usize = 952;
 const TRAY_CMD: usize = 90_000;
 const TRAY_CONTEXT: usize = 91_000;
 const TRAY_CONTEXT_OPEN: usize = 92_000;
@@ -108,6 +117,8 @@ struct Bar {
     input_reply:
         Option<std::sync::mpsc::Receiver<Option<(azr_platform::tray::TrayApp, Option<char>)>>>,
     input_switch_reply: Option<std::sync::mpsc::Receiver<Option<char>>>,
+    /// Virtual desktop names and the index of the current one.
+    desks: (Vec<String>, usize),
 }
 
 struct Ctl {
@@ -363,6 +374,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         SetTimer(Some(popup.hwnd), T_POWER, 2_000, None);
         SetTimer(Some(popup.hwnd), T_SIG, 4_000, None);
         SetTimer(Some(popup.hwnd), T_INPUT, 700, None);
+        SetTimer(Some(popup.hwnd), T_DESK, 400, None);
     }
     let hw = popup.hwnd.0 as isize;
     let radios = radio::spawn(move || unsafe {
@@ -441,6 +453,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         input_utility: None,
         input_reply: None,
         input_switch_reply: None,
+        desks: azr_platform::vdesk::list(),
     });
     bar.apply_bg();
     bar.refresh_input_utility();
@@ -756,6 +769,20 @@ impl Bar {
             }
         }
         let icon_w = 30.0 * d;
+        if prefs::get().menubar_terminal {
+            left.push(LItem {
+                id: TERM,
+                width: icon_w,
+            });
+        }
+        if prefs::get().menubar_workspaces {
+            for i in 0..self.desks.0.len().min(WS_MAX) {
+                left.push(LItem {
+                    id: WS0 + i as u32,
+                    width: 24.0 * d,
+                });
+            }
+        }
         let mut right = Vec::new();
         if prefs::get().menubar_desktop {
             right.push(LItem {
@@ -1280,6 +1307,91 @@ impl Bar {
         }
     }
 
+    /// One desktop switcher button: its number, on a pill when it is the current desktop.
+    fn draw_workspace(&mut self, index: usize, x: f32, w: f32) {
+        let d = self.dpi;
+        let rgb = self.fg();
+        let current = index == self.desks.1;
+        let cy = self.h as f32 / 2.0;
+        if current {
+            let (pw, ph) = ((19.0 * d).round() as u32, (17.0 * d).round() as u32);
+            let key = format!("wspill|{pw}|{ph}|{rgb:?}");
+            let surf = match self.cache.get(&key).cloned() {
+                Some(v) => Some(v),
+                None => {
+                    let data = pill(pw, ph, rgb, 0.24);
+                    self.gfx.surface_from_bgra(pw, ph, &data).ok().map(|s| {
+                        let v = (s, pw as i32, ph as i32);
+                        self.cache.insert(key, v.clone());
+                        v
+                    })
+                }
+            };
+            if let Some((s, sw, sh)) = surf {
+                let layer = self.layer.clone();
+                self.sprite(
+                    &layer,
+                    &s,
+                    (x + (w - sw as f32) / 2.0).round(),
+                    (cy - sh as f32 / 2.0).round(),
+                    sw as f32,
+                    sh as f32,
+                    1.0,
+                );
+            }
+        }
+        self.small_text(
+            &(index + 1).to_string(),
+            12.0,
+            if current { 700 } else { BAR_W },
+            rgb,
+            x + w / 2.0,
+            cy,
+            if current { 1.0 } else { 0.55 },
+        );
+    }
+
+    /// Re-read the virtual desktops; true when the list or current desktop changed.
+    fn refresh_desks(&mut self) -> bool {
+        let now = azr_platform::vdesk::list();
+        if now == self.desks {
+            return false;
+        }
+        self.desks = now;
+        true
+    }
+
+    fn switch_desk(&mut self, index: usize) {
+        let delta = index as i32 - self.desks.1 as i32;
+        if delta == 0 {
+            return;
+        }
+        for _ in 0..delta.unsigned_abs() {
+            keys::chord(&[keys::WIN, keys::CTRL, if delta > 0 { 0x27 } else { 0x25 }]);
+        }
+        self.desks.1 = index;
+        self.render();
+    }
+
+    fn launch_terminal(&self) {
+        let custom = prefs::get().terminal;
+        let custom = custom.as_str().trim();
+        if !custom.is_empty() {
+            let (file, params) = split_command(custom);
+            return launch::run(&file, &params);
+        }
+        let wt = std::env::var_os("LOCALAPPDATA")
+            .map(|p| std::path::Path::new(&p).join(r"Microsoft\WindowsApps\wt.exe"))
+            .filter(|p| p.exists());
+        match wt {
+            Some(wt) => launch::run(&wt.to_string_lossy(), ""),
+            None => launch::run(
+                "powershell.exe",
+                "-NoLogo -NoExit -Command Set-Location -LiteralPath ~",
+            ),
+        }
+    }
+
     fn draw_items(&mut self) {
         let lefts = self.left.clone();
         let rights = self.right.clone();
@@ -1300,6 +1412,11 @@ impl Bar {
                         .map(|t| t.title.clone())
                         .unwrap_or_default();
                     self.draw_text(&title, BAR_W, p.x, p.w, 1.0)
+                }
+                // Segoe "CommandPrompt" glyph.
+                TERM => self.draw_glyph("\u{E756}", p.x + p.w / 2.0, 13.0, 0.95),
+                n if n >= WS0 && n < WS0 + WS_MAX as u32 => {
+                    self.draw_workspace((n - WS0) as usize, p.x, p.w)
                 }
                 _ => {}
             }
@@ -1984,6 +2101,30 @@ impl Bar {
                 a(303, &prefs::tr("Close Window")).with_accel("Alt+F4"),
             ],
             M_HELP => vec![a(700, &prefs::tr("Azr Help and Feedback"))],
+            n if n >= WS0 && n < WS0 + WS_MAX as u32 => {
+                let (names, cur) = &self.desks;
+                let mut items: Vec<Item> = names
+                    .iter()
+                    .enumerate()
+                    .take(WS_MAX)
+                    .map(|(i, name)| {
+                        let label = format!("{}{}", if i == *cur { "\u{2713} " } else { "" }, name);
+                        Item::action(WS_CMD + i, &label, true).with_accel(&format!("{}", i + 1))
+                    })
+                    .collect();
+                items.push(Item::separator());
+                items.push(
+                    Item::action(WS_NEW, &prefs::tr("New Desktop"), true).with_accel("Win+Ctrl+D"),
+                );
+                items.push(
+                    Item::action(WS_CLOSE, &prefs::tr("Close This Desktop"), names.len() > 1)
+                        .with_accel("Win+Ctrl+F4"),
+                );
+                items.push(
+                    Item::action(WS_OVERVIEW, &prefs::tr("Task View"), true).with_accel("Win+Tab"),
+                );
+                items
+            }
             TRAY => {
                 let mut items = Vec::new();
                 if self.tray_list.is_empty() {
@@ -2081,7 +2222,28 @@ impl Bar {
             }
             DESKTOP => crate::showdesktop::toggle(),
             CLOCK => keys::chord(&[keys::WIN, 0x4E]),
+            TERM => {
+                self.close_menu();
+                self.launch_terminal();
+            }
+            n if n >= WS0 && n < WS0 + WS_MAX as u32 => {
+                self.close_menu();
+                self.switch_desk((n - WS0) as usize);
+            }
             _ => {}
+        }
+    }
+
+    /// Right-click on the desktop switcher: pick a desktop by name, add or close one.
+    fn open_desk_menu(&mut self, id: u32) {
+        if self.refresh_desks() {
+            self.relayout();
+            self.render();
+        }
+        if self.open == Some(id) {
+            self.close_menu();
+        } else {
+            self.open_menu(id);
         }
     }
 
@@ -2095,6 +2257,13 @@ impl Bar {
         let tray_context = self.tray_context;
         let target = self.menu_target;
         self.close_menu();
+        match cmd {
+            c if (WS_CMD..WS_CMD + WS_MAX).contains(&c) => return self.switch_desk(c - WS_CMD),
+            WS_NEW => return keys::chord(&[keys::WIN, keys::CTRL, 0x44]),
+            WS_CLOSE => return keys::chord(&[keys::WIN, keys::CTRL, 0x73]),
+            WS_OVERVIEW => return keys::chord(&[keys::WIN, 0x09]),
+            _ => {}
+        }
         if matches!(cmd, TRAY_CONTEXT_OPEN | TRAY_CONTEXT_CLOSE) {
             if let Some(app) = tray_context.and_then(|i| self.tray_list.get(i)) {
                 if cmd == TRAY_CONTEXT_OPEN {
@@ -2423,8 +2592,25 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
-        WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+        WM_RBUTTONDOWN => {
+            let (x, _) = xy(lp);
+            with_bar(|b| match b.id_at(x) {
+                Some(id) if id >= WS0 && id < WS0 + WS_MAX as u32 => b.open_desk_menu(id),
+                _ => b.close_menu(),
+            });
+            LRESULT(0)
+        }
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
             with_bar(|b| b.close_menu());
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_DESK => {
+            with_bar(|b| {
+                if b.open.is_none() && b.refresh_desks() {
+                    b.relayout();
+                    b.render();
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_MENU_SWITCH => {
@@ -2599,6 +2785,41 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// A premultiplied BGRA capsule of `rgb` at `alpha`, anti-aliased at the ends.
+fn pill(w: u32, h: u32, rgb: [u8; 3], alpha: f32) -> Vec<u8> {
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let r = h as f32 / 2.0;
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let cx = fx.clamp(r, w as f32 - r);
+            let dist = ((fx - cx).powi(2) + (fy - r).powi(2)).sqrt();
+            let cov = (r - dist + 0.5).clamp(0.0, 1.0);
+            let a = cov * alpha;
+            let i = ((y * w + x) * 4) as usize;
+            out[i] = (rgb[2] as f32 * a) as u8;
+            out[i + 1] = (rgb[1] as f32 * a) as u8;
+            out[i + 2] = (rgb[0] as f32 * a) as u8;
+            out[i + 3] = (a * 255.0) as u8;
+        }
+    }
+    out
+}
+
+/// Split `"C:\Program Files\x.exe" -a b` or `x.exe -a b` into the program and its arguments.
+fn split_command(cmd: &str) -> (String, String) {
+    let cmd = cmd.trim();
+    if let Some(rest) = cmd.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
+        }
+    }
+    match cmd.split_once(' ') {
+        Some((file, params)) => (file.to_string(), params.trim().to_string()),
+        None => (cmd.to_string(), String::new()),
     }
 }
 

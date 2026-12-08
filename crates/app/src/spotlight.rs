@@ -1557,7 +1557,7 @@ impl Spot {
             b.bgra = azr_core::iconplate::style_icon_v(
                 &b.bgra,
                 p.icon_style,
-                p.icon_tint,
+                p.tint(),
                 prefs::icon_dark(),
             );
         }

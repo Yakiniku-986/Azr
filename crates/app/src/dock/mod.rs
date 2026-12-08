@@ -185,7 +185,7 @@ pub struct Dock {
     signature: Vec<(String, bool, usize, String)>,
     icon_key: (
         azr_core::settings::IconStyle,
-        u8,
+        [u8; 3],
         bool,
         bool,
         u8,
@@ -488,7 +488,7 @@ impl Dock {
                     let p = crate::prefs::get();
                     (
                         p.icon_style,
-                        p.icon_tint,
+                        p.tint(),
                         p.icon_pack,
                         crate::prefs::icon_dark(),
                         p.icon_round,
@@ -1049,7 +1049,7 @@ impl Dock {
                     p.icon_round,
                 ),
                 p.icon_style,
-                p.icon_tint,
+                p.tint(),
                 crate::prefs::icon_dark(),
             );
             if let Ok(s) = self.gfx.surface_from_bgra(px, px, &data) {
@@ -1265,7 +1265,7 @@ impl Dock {
         let data = azr_core::iconplate::style_icon_v(
             &raw,
             p.icon_style,
-            p.icon_tint,
+            p.tint(),
             crate::prefs::icon_dark(),
         );
         if let Ok(s) = self.gfx.surface_from_bgra(px, px, &data) {
@@ -1310,7 +1310,7 @@ impl Dock {
                 b.bgra = azr_core::iconplate::style_icon_v(
                     &b.bgra,
                     p.icon_style,
-                    p.icon_tint,
+                    p.tint(),
                     crate::prefs::icon_dark(),
                 );
             }
@@ -1332,7 +1332,7 @@ impl Dock {
         let s = crate::prefs::get();
         let key = (
             s.icon_style,
-            s.icon_tint,
+            s.tint(),
             s.icon_pack,
             crate::prefs::icon_dark(),
             s.icon_round,

@@ -148,7 +148,7 @@ pub fn appearance(kind: u8, w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-pub fn icon_tile(style: IconStyle, tint: u8, dark: bool, n: u32) -> Vec<u8> {
+pub fn icon_tile(style: IconStyle, tint: [u8; 3], dark: bool, n: u32) -> Vec<u8> {
     let nf = n as f32;
     let mut out = vec![0u8; (n * n * 4) as usize];
     for y in 0..n {
@@ -266,7 +266,7 @@ mod tests {
     fn previews_are_premultiplied() {
         for b in [
             appearance(0, 40, 28),
-            icon_tile(IconStyle::Clear, 0, false, 40),
+            icon_tile(IconStyle::Clear, iconplate::TINTS[0], false, 40),
             multicolor(24),
         ] {
             for p in b.chunks_exact(4) {

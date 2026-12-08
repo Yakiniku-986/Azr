@@ -164,22 +164,46 @@ fn with_shadow(img: &[u8], n: u32) -> Vec<u8> {
     out
 }
 
-pub const TINTS: [[u8; 3]; 5] = [
+/// Preset tints for the Tinted icon style. The first five keep their original
+/// indexes so existing `icon_tint` values still mean the same colour.
+pub const TINTS: [[u8; 3]; 10] = [
     [10, 132, 255],
     [175, 82, 222],
     [255, 55, 95],
     [255, 149, 10],
     [48, 209, 88],
+    [255, 69, 58],
+    [255, 204, 0],
+    [64, 200, 224],
+    [94, 92, 230],
+    [142, 142, 147],
 ];
 
-pub fn style_icon(bgra: &[u8], style: crate::settings::IconStyle, tint_index: u8) -> Vec<u8> {
-    style_icon_v(bgra, style, tint_index, true)
+/// Names for `TINTS`, in the same order.
+pub const TINT_NAMES: [&str; 10] = [
+    "Blue", "Purple", "Pink", "Orange", "Green", "Red", "Yellow", "Teal", "Indigo", "Graphite",
+];
+
+/// `icon_tint` value meaning "use the custom colour".
+pub const TINT_CUSTOM: u8 = 255;
+
+/// Resolve an `icon_tint` index to a colour; `TINT_CUSTOM` yields `custom`.
+pub fn tint_rgb(index: u8, custom: [u8; 3]) -> [u8; 3] {
+    if index == TINT_CUSTOM {
+        custom
+    } else {
+        TINTS[(index as usize).min(TINTS.len() - 1)]
+    }
+}
+
+pub fn style_icon(bgra: &[u8], style: crate::settings::IconStyle, tint: [u8; 3]) -> Vec<u8> {
+    style_icon_v(bgra, style, tint, true)
 }
 
 pub fn style_icon_v(
     bgra: &[u8],
     style: crate::settings::IconStyle,
-    tint_index: u8,
+    tint: [u8; 3],
     dark: bool,
 ) -> Vec<u8> {
     use crate::settings::IconStyle;
@@ -187,7 +211,6 @@ pub fn style_icon_v(
     if style == IconStyle::Default || (style == IconStyle::Dark && !dark) {
         return out;
     }
-    let tint = TINTS[(tint_index as usize).min(TINTS.len() - 1)];
     for px in out.chunks_exact_mut(4) {
         let a = px[3] as u32;
         if a == 0 {
@@ -470,10 +493,10 @@ mod style_tests {
     #[test]
     fn default_is_identity_and_styles_change_color() {
         let src = solid(8, [200, 120, 60]);
-        assert_eq!(style_icon(&src, IconStyle::Default, 0), src);
-        let dark = style_icon(&src, IconStyle::Dark, 0);
+        assert_eq!(style_icon(&src, IconStyle::Default, TINTS[0]), src);
+        let dark = style_icon(&src, IconStyle::Dark, TINTS[0]);
         assert!(dark[2] < src[2] / 2, "Dark menggelapkan");
-        let clear = style_icon(&src, IconStyle::Clear, 0);
+        let clear = style_icon(&src, IconStyle::Clear, TINTS[0]);
         assert!(clear[3] < 255, "Clear sedikit tembus pandang");
         assert!(clear[2].abs_diff(clear[0]) < 20, "Clear hampir abu-abu");
     }
@@ -482,23 +505,34 @@ mod style_tests {
     fn tinted_takes_the_tint_hue_and_keeps_alpha_zero_clear() {
         let mut src = solid(8, [200, 120, 60]);
         src[0..4].copy_from_slice(&[0, 0, 0, 0]);
-        let t = style_icon(&src, IconStyle::Tinted, 0);
+        let t = style_icon(&src, IconStyle::Tinted, TINTS[0]);
         assert_eq!(&t[0..4], &[0, 0, 0, 0]);
         let p = &t[4..8];
         assert!(p[0] > p[2] && p[0] > p[1], "biru dominan: {p:?}");
-        let pink = style_icon(&src, IconStyle::Tinted, 2);
+        let pink = style_icon(&src, IconStyle::Tinted, TINTS[2]);
         let lum = |b: &[u8]| {
             b.chunks_exact(4)
                 .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
                 .sum::<u32>()
         };
         assert!(
-            lum(&style_icon_v(&src, IconStyle::Clear, 0, false))
-                > lum(&style_icon(&src, IconStyle::Clear, 0))
+            lum(&style_icon_v(&src, IconStyle::Clear, TINTS[0], false))
+                > lum(&style_icon(&src, IconStyle::Clear, TINTS[0]))
         );
-        assert_eq!(style_icon_v(&src, IconStyle::Dark, 0, false), src);
+        assert_eq!(style_icon_v(&src, IconStyle::Dark, TINTS[0], false), src);
         let q = &pink[4..8];
         assert!(q[2] > q[0], "merah muda: R > B: {q:?}");
+    }
+
+    #[test]
+    fn custom_tint_paints_with_the_picked_colour() {
+        assert_eq!(tint_rgb(0, [1, 2, 3]), TINTS[0]);
+        assert_eq!(tint_rgb(200, [1, 2, 3]), TINTS[TINTS.len() - 1]);
+        assert_eq!(tint_rgb(TINT_CUSTOM, [0, 255, 0]), [0, 255, 0]);
+        let src = solid(8, [200, 200, 200]);
+        let green = style_icon(&src, IconStyle::Tinted, tint_rgb(TINT_CUSTOM, [0, 255, 0]));
+        let p = &green[0..4];
+        assert!(p[1] > p[0] && p[1] > p[2], "custom green dominates: {p:?}");
     }
 }
 

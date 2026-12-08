@@ -215,6 +215,9 @@ enum Action {
     ClearSearch,
     IconStyle(u8),
     IconTint(u8),
+    IconTintCustom,
+    TerminalButton,
+    WorkspacesButton,
     NotchOn,
     HoverOpen,
     WinShadow,
@@ -252,6 +255,8 @@ enum RowDef {
     ProjectLink(&'static str, &'static str, &'static str, Action),
     Corners([azr_core::settings::HotAction; 4]),
     Swatches(&'static str, usize),
+    /// Icon tint presets plus a custom colour: label, `icon_tint`, custom colour.
+    TintSwatches(&'static str, u8, [u8; 3]),
     Thumbs(&'static str, Vec<(&'static str, Thumb, Action)>, usize),
     Radios(Vec<(&'static str, Action)>, usize),
     Text(&'static str, String, String, u8),
@@ -307,6 +312,7 @@ fn row_label(r: &RowDef) -> &'static str {
         | RowDef::Pick(l, ..)
         | RowDef::ProjectLink(l, ..)
         | RowDef::Swatches(l, ..)
+        | RowDef::TintSwatches(l, ..)
         | RowDef::Thumbs(l, ..)
         | RowDef::Text(l, ..) => l,
         RowDef::Radios(..) => "",
@@ -1121,7 +1127,7 @@ impl Win {
                 boxes = flow_controls(width, &widths, 30.0, 6.0);
                 boxes.last().map_or(30.0, |b| b.y + b.h)
             }
-            RowDef::Swatches(..) => 50.0,
+            RowDef::Swatches(..) | RowDef::TintSwatches(..) => 50.0,
         };
         let label_height = lines.len() as f32 * 18.0;
         let layout = if matches!(
@@ -1352,9 +1358,9 @@ impl Win {
                                 || azr_core::preview::appearance(k, pw, ph),
                             ),
                             Thumb::Icon(st) => {
-                                let tint = state.icon_tint;
+                                let tint = state.tint();
                                 self.thumb_surface(
-                                    format!("icon|{st:?}|{tint}|{dark}|{pw}"),
+                                    format!("icon|{st:?}|{tint:?}|{dark}|{pw}"),
                                     pw,
                                     pw,
                                     || azr_core::preview::icon_tile(st, tint, dark, pw),
@@ -1444,6 +1450,84 @@ impl Win {
                     self.text_fit(
                         c,
                         prefs::tr(name),
+                        lx,
+                        cy + 28.0 * d,
+                        inner * d,
+                        11.5,
+                        500,
+                        look.fg,
+                        0.7,
+                        0,
+                    );
+                }
+                RowDef::TintSwatches(_, selected, custom) => {
+                    use azr_core::iconplate::{TINTS, TINT_CUSTOM, TINT_NAMES};
+                    let (diam, gap) = (20.0 * d, 10.0 * d);
+                    let mut sx = lx;
+                    for i in 0..=TINTS.len() {
+                        let is_custom = i == TINTS.len();
+                        let value = if is_custom { TINT_CUSTOM } else { i as u8 };
+                        if is_custom {
+                            // A rainbow ring around the custom colour reads as "pick any colour".
+                            let px = diam.round() as u32;
+                            if let Some(sf) =
+                                self.thumb_surface(format!("multi|{px}"), px, px, || {
+                                    azr_core::preview::multicolor(px)
+                                })
+                            {
+                                self.sprite(c, &sf, sx, cy, diam, diam);
+                            }
+                            let inset = diam * 0.2;
+                            self.rect(
+                                c,
+                                sx + inset,
+                                cy + inset,
+                                diam - 2.0 * inset,
+                                diam - 2.0 * inset,
+                                (diam - 2.0 * inset) / 2.0,
+                                col(*custom, 255),
+                            );
+                        } else {
+                            self.rect(c, sx, cy, diam, diam, diam / 2.0, col(TINTS[i], 255));
+                        }
+                        if value == *selected {
+                            self.rect(
+                                c,
+                                sx + diam * 0.32,
+                                cy + diam * 0.32,
+                                diam * 0.36,
+                                diam * 0.36,
+                                diam * 0.18,
+                                col([255, 255, 255], 255),
+                            );
+                        }
+                        self.region(
+                            sx - 3.0 * d,
+                            cy - 3.0 * d,
+                            diam + 6.0 * d,
+                            diam + 6.0 * d,
+                            if is_custom {
+                                Action::IconTintCustom
+                            } else {
+                                Action::IconTint(value)
+                            },
+                        );
+                        sx += diam + gap;
+                    }
+                    let caption = if *selected == TINT_CUSTOM {
+                        format!(
+                            "{} #{:02X}{:02X}{:02X}",
+                            prefs::tr("Custom"),
+                            custom[0],
+                            custom[1],
+                            custom[2]
+                        )
+                    } else {
+                        prefs::tr(TINT_NAMES[(*selected as usize).min(TINTS.len() - 1)]).to_string()
+                    };
+                    self.text_fit(
+                        c,
+                        &caption,
                         lx,
                         cy + 28.0 * d,
                         inner * d,
@@ -2143,6 +2227,16 @@ impl Win {
                                 s.menubar_tray,
                                 Action::TrayButton,
                             ),
+                            RowDef::Toggle(
+                                prefs::tr("Show Terminal button"),
+                                s.menubar_terminal,
+                                Action::TerminalButton,
+                            ),
+                            RowDef::Toggle(
+                                prefs::tr("Show desktop switcher"),
+                                s.menubar_workspaces,
+                                Action::WorkspacesButton,
+                            ),
                             RowDef::Segments(
                                 prefs::tr("Battery percentage"),
                                 vec![
@@ -2269,16 +2363,10 @@ impl Win {
                     ));
                 }
                 if s.icon_style == IconStyle::Tinted {
-                    theme.push(RowDef::Segments(
+                    theme.push(RowDef::TintSwatches(
                         prefs::tr("Tint color"),
-                        vec![
-                            (prefs::tr("Blue"), Action::IconTint(0)),
-                            (prefs::tr("Purple"), Action::IconTint(1)),
-                            (prefs::tr("Pink"), Action::IconTint(2)),
-                            (prefs::tr("Orange"), Action::IconTint(3)),
-                            (prefs::tr("Green"), Action::IconTint(4)),
-                        ],
-                        s.icon_tint as usize,
+                        s.icon_tint,
+                        s.icon_tint_rgb,
                     ));
                 }
                 theme.push(RowDef::Toggle(
@@ -3641,6 +3729,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 }),
                 Some(Action::IconTint(i)) => prefs::update(|s| s.icon_tint = i),
+                Some(Action::IconTintCustom) => choose_tint(hwnd),
+                Some(Action::TerminalButton) => {
+                    prefs::update(|s| s.menubar_terminal = !s.menubar_terminal)
+                }
+                Some(Action::WorkspacesButton) => {
+                    prefs::update(|s| s.menubar_workspaces = !s.menubar_workspaces)
+                }
                 Some(Action::ClipHistory) => {
                     prefs::update(|s| s.clipboard_history = !s.clipboard_history)
                 }
@@ -3729,6 +3824,35 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Open the Windows colour picker for a custom dock icon tint.
+unsafe fn choose_tint(hwnd: HWND) {
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_NOTOPMOST),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+    );
+    let picked = azr_platform::pick::color(hwnd.0 as isize, prefs::get().tint());
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOPMOST),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+    );
+    if let Some(rgb) = picked {
+        prefs::update(|s| {
+            s.icon_tint_rgb = rgb;
+            s.icon_tint = azr_core::iconplate::TINT_CUSTOM;
+        });
     }
 }
 

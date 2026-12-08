@@ -57,6 +57,35 @@ pub fn open_file(title: &str, filters: &[(&str, &str)]) -> Option<String> {
     }
 }
 
+/// Show the Windows colour dialog starting at `initial`; `None` if cancelled.
+pub fn color(owner: isize, initial: [u8; 3]) -> Option<[u8; 3]> {
+    use std::sync::Mutex;
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::Controls::Dialogs::{
+        ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW,
+    };
+    // The dialog's 16 "custom colours" slots, kept for the session.
+    static CUSTOM: Mutex<[u32; 16]> = Mutex::new([0x00FF_FFFF; 16]);
+    let pack = |c: [u8; 3]| c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16;
+    let mut custom = CUSTOM.lock().ok()?;
+    let mut slots: [COLORREF; 16] = custom.map(COLORREF);
+    let mut cc = CHOOSECOLORW {
+        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: HWND(owner as *mut _),
+        rgbResult: COLORREF(pack(initial)),
+        lpCustColors: slots.as_mut_ptr(),
+        Flags: CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR,
+        ..Default::default()
+    };
+    let ok = unsafe { ChooseColorW(&mut cc) }.as_bool();
+    *custom = slots.map(|c| c.0);
+    if !ok {
+        return None;
+    }
+    let v = cc.rgbResult.0;
+    Some([v as u8, (v >> 8) as u8, (v >> 16) as u8])
+}
+
 pub fn resolve_shortcut(path: &str) -> Option<String> {
     if !path.to_ascii_lowercase().ends_with(".lnk") {
         return Some(path.to_string());

@@ -319,6 +319,10 @@ pub struct Settings {
     pub menubar_style: BarStyle,
     pub menubar_desktop: bool,
     pub menubar_tray: bool,
+    pub menubar_terminal: bool,
+    pub menubar_workspaces: bool,
+    /// Terminal command for the menu bar button; empty picks Windows Terminal, then PowerShell.
+    pub terminal: ShortText,
     pub hot: [HotAction; 4],
     pub stage: bool,
     pub switcher: bool,
@@ -337,6 +341,8 @@ pub struct Settings {
     pub clipboard_history: bool,
     pub icon_style: IconStyle,
     pub icon_tint: u8,
+    /// Colour used when `icon_tint` is `iconplate::TINT_CUSTOM`.
+    pub icon_tint_rgb: [u8; 3],
     pub accent: u8,
     pub icon_variant: u8,
     pub min_effect: u8,
@@ -403,6 +409,9 @@ impl Default for Settings {
             menubar_style: BarStyle::Dark,
             menubar_desktop: false,
             menubar_tray: false,
+            menubar_terminal: true,
+            menubar_workspaces: true,
+            terminal: ShortText::EMPTY,
             hot: [HotAction::None; 4],
             stage: false,
             switcher: true,
@@ -421,6 +430,7 @@ impl Default for Settings {
             clipboard_history: false,
             icon_style: IconStyle::Default,
             icon_tint: 0,
+            icon_tint_rgb: [10, 132, 255],
             accent: 0,
             icon_variant: 1,
             min_effect: 2,
@@ -450,6 +460,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The colour the Tinted icon style paints with: a preset or the custom pick.
+    pub fn tint(&self) -> [u8; 3] {
+        crate::iconplate::tint_rgb(self.icon_tint, self.icon_tint_rgb)
+    }
+
     pub fn first_launch() -> Self {
         Self {
             notch: Behavior::Overlay,
@@ -723,9 +738,31 @@ impl Settings {
                 "icon_tint" => {
                     s.icon_tint = v
                         .parse::<i32>()
-                        .map(|n| n.clamp(0, 4) as u8)
+                        .map(|n| {
+                            if n == crate::iconplate::TINT_CUSTOM as i32 {
+                                crate::iconplate::TINT_CUSTOM
+                            } else {
+                                n.clamp(0, crate::iconplate::TINTS.len() as i32 - 1) as u8
+                            }
+                        })
                         .unwrap_or(s.icon_tint)
                 }
+                "icon_tint_rgb" => {
+                    if let Some(rgb) = parse_hex_rgb(v) {
+                        s.icon_tint_rgb = rgb;
+                    }
+                }
+                "menubar_terminal" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.menubar_terminal = b;
+                    }
+                }
+                "menubar_workspaces" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.menubar_workspaces = b;
+                    }
+                }
+                "terminal" => s.terminal = ShortText::new(v),
                 "clipboard_history" => {
                     if let Some(b) = parse_bool(v) {
                         s.clipboard_history = b;
@@ -970,6 +1007,15 @@ impl Settings {
                 text.push_str(&format!("{name}={}\n", shortcut.encode()));
             }
         }
+        text.push_str(&format!(
+            "icon_tint_rgb={:02X}{:02X}{:02X}\nmenubar_terminal={}\nmenubar_workspaces={}\nterminal={}\n",
+            self.icon_tint_rgb[0],
+            self.icon_tint_rgb[1],
+            self.icon_tint_rgb[2],
+            self.menubar_terminal,
+            self.menubar_workspaces,
+            self.terminal.as_str()
+        ));
         text.push_str(&format!("dock_hide_delay={}\n", self.dock_hide_delay));
         text.push_str(&format!("main_display={}\n", self.main_display));
         text.push_str(&format!(
@@ -978,6 +1024,15 @@ impl Settings {
         ));
         text
     }
+}
+
+fn parse_hex_rgb(v: &str) -> Option<[u8; 3]> {
+    let v = v.trim().trim_start_matches('#');
+    if v.len() != 6 || !v.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
 fn parse_bool(v: &str) -> Option<bool> {
