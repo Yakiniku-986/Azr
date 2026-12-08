@@ -360,6 +360,82 @@ pub fn hands(h: u32, m: u32, s: u32) -> (f32, f32, f32) {
     (h * 30.0, m * 6.0, s * 6.0)
 }
 
+/// What an ASCII clock cell is part of; the widget gives each layer its own colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsciiLayer {
+    Rim,
+    Numeral,
+    Minute,
+    Hour,
+    Pivot,
+}
+
+/// An analog clock face as a grid of characters, `rows` tall and `2 * rows - 1` wide
+/// (monospace cells are about twice as tall as they are wide, so this reads as round).
+/// Each cell is `(char, layer)`; empty cells are spaces with layer `Rim`.
+pub fn ascii_clock(hour: u32, minute: u32, rows: usize) -> Vec<Vec<(char, AsciiLayer)>> {
+    let rows = rows.max(7) | 1;
+    let ry = (rows / 2) as f32;
+    let rx = ry * 2.0;
+    let cols = rows * 2 - 1;
+    let (cx, cy) = ((cols / 2) as i32, (rows / 2) as i32);
+    let mut g = vec![vec![(' ', AsciiLayer::Rim); cols]; rows];
+    let put = |g: &mut Vec<Vec<(char, AsciiLayer)>>, c: i32, r: i32, ch: char, l: AsciiLayer| {
+        if r >= 0 && c >= 0 && (r as usize) < rows && (c as usize) < cols {
+            g[r as usize][c as usize] = (ch, l);
+        }
+    };
+    let at = |deg: f32, f: f32| {
+        let a = deg.to_radians();
+        (
+            cx + (a.sin() * rx * f).round() as i32,
+            cy - (a.cos() * ry * f).round() as i32,
+        )
+    };
+    for step in 0..120 {
+        let (c, r) = at(step as f32 * 3.0, 1.0);
+        put(&mut g, c, r, '.', AsciiLayer::Rim);
+    }
+    for h in 1..=12u32 {
+        let (c, r) = at(h as f32 * 30.0, 1.0);
+        match h {
+            12 => {
+                put(&mut g, c - 1, r, '1', AsciiLayer::Numeral);
+                put(&mut g, c, r, '2', AsciiLayer::Numeral);
+            }
+            3 | 6 | 9 => put(&mut g, c, r, char::from(b'0' + h as u8), AsciiLayer::Numeral),
+            _ => put(&mut g, c, r, 'o', AsciiLayer::Numeral),
+        }
+    }
+    let (ha, ma, _) = hands(hour, minute, 0);
+    for (deg, len, layer) in [(ma, 0.82, AsciiLayer::Minute), (ha, 0.52, AsciiLayer::Hour)] {
+        let ch = line_char(deg);
+        let steps = (rx * len * 2.0) as i32;
+        for k in 1..=steps {
+            let (c, r) = at(deg, len * k as f32 / steps as f32);
+            if (c, r) != (cx, cy) {
+                put(&mut g, c, r, ch, layer);
+            }
+        }
+    }
+    put(&mut g, cx, cy, '@', AsciiLayer::Pivot);
+    g
+}
+
+/// The line character that best follows a hand pointing `deg` degrees clockwise from 12.
+fn line_char(deg: f32) -> char {
+    let a = deg.rem_euclid(180.0);
+    if !(22.5..157.5).contains(&a) {
+        '|'
+    } else if a < 67.5 {
+        '/'
+    } else if a < 112.5 {
+        '-'
+    } else {
+        '\\'
+    }
+}
+
 pub fn cpu_percent(prev: (u64, u64), now: (u64, u64)) -> u8 {
     let idle = now.0.saturating_sub(prev.0);
     let total = now.1.saturating_sub(prev.1);
@@ -412,6 +488,40 @@ pub fn ring(n: u32, thickness: f32, frac: f32, fg: [u8; 3], track: [u8; 4]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ascii_text(h: u32, m: u32) -> Vec<String> {
+        ascii_clock(h, m, 11)
+            .iter()
+            .map(|r| r.iter().map(|c| c.0).collect())
+            .collect()
+    }
+
+    #[test]
+    fn ascii_clock_has_numerals_pivot_and_hands() {
+        let g = ascii_clock(3, 0, 11);
+        assert_eq!(g.len(), 11);
+        assert!(g.iter().all(|r| r.len() == 21));
+        assert_eq!(g[5][10], ('@', AsciiLayer::Pivot));
+        let t = ascii_text(3, 0);
+        assert!(t[0].contains("12"));
+        assert!(t[10].contains('6'));
+        assert!(t[5].starts_with('9') && t[5].ends_with('3'));
+        // 3:00 — minute hand straight up, hour hand straight right.
+        assert_eq!(g[3][10], ('|', AsciiLayer::Minute));
+        assert_eq!(g[5][12], ('-', AsciiLayer::Hour));
+    }
+
+    #[test]
+    fn ascii_clock_hands_follow_the_time() {
+        let g = ascii_clock(9, 30, 11);
+        // Minute hand points down.
+        assert_eq!(g[7][10], ('|', AsciiLayer::Minute));
+        // Hour hand between 9 and 10: up-left of the pivot.
+        assert!(g[5][..10]
+            .iter()
+            .chain(g[4][..10].iter())
+            .any(|c| c.1 == AsciiLayer::Hour));
+    }
 
     #[test]
     fn widget_picker_rejects_widgets_larger_than_the_available_grid() {

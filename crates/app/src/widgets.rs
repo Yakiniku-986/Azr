@@ -91,6 +91,7 @@ struct WidgetAppearance {
     lang: azr_core::i18n::Lang,
     clock_24h: bool,
     accent: u8,
+    ui_theme: u8,
     dock: azr_core::settings::Look,
     gallery: azr_core::settings::Look,
 }
@@ -103,6 +104,7 @@ impl WidgetAppearance {
             lang: settings.lang,
             clock_24h: settings.clock_24h,
             accent: settings.accent,
+            ui_theme: settings.ui_theme,
             dock: prefs::look(prefs::Role::Dock),
             gallery: prefs::look(prefs::Role::Themed),
         }
@@ -255,8 +257,37 @@ fn style() -> u8 {
     prefs::get().widget_style
 }
 
+fn themed() -> Option<azr_core::theme::Theme> {
+    azr_core::theme::active(&prefs::get())
+}
+
+/// Glass widgets, unless a theme is on: themed widgets are always bordered cards.
+fn glass_style() -> bool {
+    style() == 1 && themed().is_none()
+}
+
+/// A widget's accent colour, swapped for the theme's palette when a theme is on.
+fn hue(c: [u8; 3]) -> [u8; 3] {
+    match themed() {
+        Some(t) if c == GREEN => t.accent,
+        Some(t) => t.edge,
+        None => c,
+    }
+}
+
+fn radius_scale() -> f32 {
+    if themed().is_some() {
+        0.3
+    } else {
+        1.0
+    }
+}
+
 fn palette(kind: Kind) -> (Option<Color>, [u8; 3]) {
-    if style() == 1 {
+    if let Some(t) = themed() {
+        return (Some(col(t.fill, 246)), t.text);
+    }
+    if glass_style() {
         return (None, [255, 255, 255]);
     }
     let dark = prefs::look(prefs::Role::Themed).dark;
@@ -554,7 +585,7 @@ impl Mgr {
         let (w, h) = widgets::size_of(kind, d);
         let m = MARGIN * d;
         let base = GlassParams::dark((w, h), RADIUS * d);
-        let glass = if style() == 1 {
+        let glass = if glass_style() {
             prefs::glass((w, h), RADIUS * d, prefs::Role::Dock)
         } else {
             base
@@ -573,7 +604,7 @@ impl Mgr {
             (w + 2.0 * m) as i32,
             (h + 2.0 * m) as i32,
         );
-        if style() == 1 {
+        if glass_style() {
             let c = sys::conditions();
             let _ = popup.panel.set_tier(if !c.transparency || c.battery_saver {
                 Tier::Solid
@@ -640,6 +671,8 @@ impl Mgr {
     fn sig_for(&self, kind: Kind) -> String {
         let n = time::local_now();
         match kind {
+            // The ASCII face is redrawn each minute; the analog one turns its hands.
+            Kind::Clock if themed().is_some() => format!("{}{}{}", n.day, n.hour, n.minute),
             Kind::Clock => format!("{}", n.day),
             Kind::WorldClock => format!("{}{}", n.day, n.hour),
             Kind::Calendar | Kind::Month => format!("{}-{}-{}", n.year, n.month, n.day),
@@ -900,12 +933,24 @@ impl Mgr {
         preview: bool,
     ) -> Vec<Hand> {
         let d = self.dpi;
-        let radius = RADIUS * d;
+        let radius = RADIUS * d * radius_scale();
         let (card, fg) = palette(kind);
         match card {
             Some(c) => {
                 self.shadow(p, w, h, radius, if preview { 0.22 } else { 0.34 });
-                let _ = self.rr(p, (0.0, 0.0, w, h), radius, c);
+                if let Some(t) = themed() {
+                    // Terminal-style card: a thin border in the theme's edge colour.
+                    let line = d.round().max(1.0) * 1.5;
+                    let _ = self.rr(p, (0.0, 0.0, w, h), radius, col(t.edge, 255));
+                    let _ = self.rr(
+                        p,
+                        (line, line, w - 2.0 * line, h - 2.0 * line),
+                        (radius - line).max(0.0),
+                        col(t.fill, 255),
+                    );
+                } else {
+                    let _ = self.rr(p, (0.0, 0.0, w, h), radius, c);
+                }
             }
             None if preview => {
                 let _ = self.rr(
@@ -925,6 +970,7 @@ impl Mgr {
         let mut hands = Vec::new();
         let n = time::local_now();
         match kind {
+            Kind::Clock if themed().is_some() => self.ascii_face(p, w, h),
             Kind::Clock => {
                 let r = (w.min(h) - 24.0 * d) / 2.0;
                 self.face(p, w / 2.0, h / 2.0, r, None, true, &mut hands);
@@ -971,7 +1017,7 @@ impl Mgr {
                     &weekday_label(wd).to_uppercase(),
                     12.5 * d,
                     700,
-                    RED,
+                    hue(RED),
                     16.0 * d,
                     14.0 * d,
                     0,
@@ -1007,7 +1053,7 @@ impl Mgr {
                     &month_label(n.month).to_uppercase(),
                     11.0 * d,
                     700,
-                    RED,
+                    hue(RED),
                     14.0 * d,
                     11.0 * d,
                     0,
@@ -1048,7 +1094,7 @@ impl Mgr {
                             p,
                             (cx - s / 2.0, cy - 1.5 * d, s, s),
                             s / 2.0,
-                            col(RED, 255),
+                            col(hue(RED), 255),
                         );
                     }
                     self.text(
@@ -1082,7 +1128,7 @@ impl Mgr {
                     &weekday_label(wd),
                     13.0 * d,
                     600,
-                    ORANGE,
+                    hue(ORANGE),
                     w / 2.0,
                     h / 2.0 + 18.0 * d,
                     1,
@@ -1103,7 +1149,7 @@ impl Mgr {
             Kind::Battery => match sys::battery() {
                 Some((pct, charging)) => {
                     let n_ring = (58.0 * d).round() as u32;
-                    let ring_c = if pct <= 20 && !charging { RED } else { GREEN };
+                    let ring_c = if pct <= 20 && !charging { hue(RED) } else { hue(GREEN) };
                     let track = if fg[0] > 128 {
                         [255, 255, 255, 46]
                     } else {
@@ -1174,7 +1220,7 @@ impl Mgr {
                     0,
                     1.0,
                 );
-                let rows = [("CPU", self.cpu, BLUE), ("RAM", self.ram, GREEN)];
+                let rows = [("CPU", self.cpu, hue(BLUE)), ("RAM", self.ram, hue(GREEN))];
                 for (k, (label, v, c)) in rows.iter().enumerate() {
                     let y = 46.0 * d + k as f32 * 52.0 * d;
                     self.text(p, label, 12.0 * d, 600, fg, 16.0 * d, y, 0, 0.7);
@@ -1212,6 +1258,76 @@ impl Mgr {
             }
         }
         hands
+    }
+
+    /// The themed clock: an analog face drawn in monospace characters, each part
+    /// in its own palette colour, with the time as text underneath.
+    fn ascii_face(&mut self, p: &ContainerVisual, w: f32, h: f32) {
+        use azr_core::widgets::AsciiLayer as L;
+        let Some(t) = themed() else { return };
+        let d = self.dpi;
+        let n = time::local_now();
+        const ROWS: usize = 11;
+        let cols = ROWS * 2 - 1;
+        // Fit the grid plus one text line; monospace cells are ~0.6em wide, ~1.2em tall.
+        let px = ((w - 24.0 * d) / (cols as f32 * 0.6))
+            .min((h - 18.0 * d) / ((ROWS + 1) as f32 * 1.18))
+            .floor();
+        let st = Style {
+            px: px as i32,
+            weight: 600,
+        };
+        let cw = measure("0000000000", &st).0 as f32 / 10.0;
+        let lh = (px * 1.08).round();
+        let x0 = ((w - cw * cols as f32) / 2.0).round();
+        let y0 = ((h - lh * (ROWS + 1) as f32) / 2.0).round();
+        let grid = widgets::ascii_clock(n.hour, n.minute, ROWS);
+        let layers = [
+            (L::Rim, t.edge, 0.45),
+            (L::Numeral, t.edge, 1.0),
+            (L::Minute, t.text, 1.0),
+            (L::Hour, t.accent, 1.0),
+            (L::Pivot, t.accent, 1.0),
+        ];
+        for (r, row) in grid.iter().enumerate() {
+            for (layer, rgb, op) in layers {
+                // Draw each run of this layer's characters at its column.
+                let mut c = 0;
+                while c < row.len() {
+                    if row[c].1 != layer || row[c].0 == ' ' {
+                        c += 1;
+                        continue;
+                    }
+                    let start = c;
+                    while c < row.len() && row[c].1 == layer && row[c].0 != ' ' {
+                        c += 1;
+                    }
+                    let run: String = row[start..c].iter().map(|x| x.0).collect();
+                    self.text(
+                        p,
+                        &run,
+                        px,
+                        600,
+                        rgb,
+                        x0 + start as f32 * cw,
+                        y0 + r as f32 * lh,
+                        0,
+                        op,
+                    );
+                }
+            }
+        }
+        self.text(
+            p,
+            &hhmm(n.hour, n.minute),
+            px,
+            700,
+            t.accent,
+            w / 2.0,
+            y0 + ROWS as f32 * lh + 2.0 * d,
+            1,
+            1.0,
+        );
     }
 
     fn face(
@@ -1279,7 +1395,7 @@ impl Mgr {
         let specs: [(u8, f32, f32, f32, [u8; 3]); 3] = [
             (0, r * 0.07, r * 0.5, 0.0, ink),
             (1, r * 0.05, r * 0.78, 0.0, ink),
-            (2, r * 0.022, r * 0.86, r * 0.18, ORANGE),
+            (2, r * 0.022, r * 0.86, r * 0.18, hue(ORANGE)),
         ];
         for (which, th, len, tail, c) in specs {
             let th = th.max(1.2);
@@ -1302,7 +1418,7 @@ impl Mgr {
             p,
             (cx - dot / 2.0, cy - dot / 2.0, dot, dot),
             dot / 2.0,
-            col(ORANGE, 255),
+            col(hue(ORANGE), 255),
         );
     }
 
@@ -1854,10 +1970,10 @@ impl Mgr {
             vec![(None, "All Widgets", "\u{E71D}", [99, 99, 108])];
         for c in Category::ALL {
             let (gl, cc) = match c {
-                Category::Clock => ("\u{E917}", ORANGE),
-                Category::Calendar => ("\u{E787}", RED),
-                Category::Battery => ("\u{E83F}", GREEN),
-                Category::System => ("\u{E950}", BLUE),
+                Category::Clock => ("\u{E917}", hue(ORANGE)),
+                Category::Calendar => ("\u{E787}", hue(RED)),
+                Category::Battery => ("\u{E83F}", hue(GREEN)),
+                Category::System => ("\u{E950}", hue(BLUE)),
             };
             entries.push((Some(c), c.title(), gl, cc));
         }
