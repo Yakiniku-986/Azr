@@ -33,6 +33,7 @@ mod switcher;
 mod topmost;
 mod trayapps;
 mod updates;
+mod wallpick;
 mod widgets;
 
 use azr_core::visibility::policy::Mode;

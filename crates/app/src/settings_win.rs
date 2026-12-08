@@ -2330,6 +2330,7 @@ impl Win {
                         prefs::tr("Theme"),
                         std::iter::once(azr_core::theme::CLASSIC_NAME)
                             .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
+                            .chain(s.wall_palette.map(|_| azr_core::theme::WALLPAPER_NAME))
                             .enumerate()
                             .map(|(i, name)| (name.to_string(), Action::UiTheme(i as u8)))
                             .collect(),

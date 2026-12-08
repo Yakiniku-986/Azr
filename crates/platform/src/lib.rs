@@ -37,6 +37,7 @@ pub mod tray;
 mod tray_state;
 pub mod updates;
 pub mod vdesk;
+pub mod wallpaper;
 pub mod wic;
 pub mod wifi;
 pub mod wins;

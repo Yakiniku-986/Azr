@@ -327,6 +327,9 @@ pub struct Settings {
     pub ui_theme: u8,
     /// Classic settings saved while a theme is on.
     pub classic: Option<crate::theme::SavedLook>,
+    /// Colours taken from the wallpaper picked in the wallpaper selector (`[fill, edge, text, accent]`),
+    /// used when `ui_theme == theme::WALLPAPER`.
+    pub wall_palette: Option<crate::wallpalette::Palette>,
     /// Terminal command for the menu bar button; empty picks Windows Terminal, then PowerShell.
     pub terminal: ShortText,
     pub hot: [HotAction; 4],
@@ -420,6 +423,7 @@ impl Default for Settings {
             menubar_bracket: false,
             ui_theme: 0,
             classic: None,
+            wall_palette: None,
             terminal: ShortText::EMPTY,
             hot: [HotAction::None; 4],
             stage: false,
@@ -778,10 +782,14 @@ impl Settings {
                 }
                 "ui_theme" => {
                     if let Ok(n) = v.parse::<u8>() {
-                        s.ui_theme = n.min(crate::theme::THEMES.len() as u8);
+                        s.ui_theme = n.min(crate::theme::WALLPAPER);
                     }
                 }
                 "classic" => s.classic = crate::theme::SavedLook::parse(v),
+                "wall_palette" => {
+                    let c: Option<Vec<[u8; 3]>> = v.split(',').map(parse_hex_rgb).collect();
+                    s.wall_palette = c.and_then(|c| c.try_into().ok());
+                }
                 "terminal" => s.terminal = ShortText::new(v),
                 "clipboard_history" => {
                     if let Some(b) = parse_bool(v) {
@@ -1040,6 +1048,13 @@ impl Settings {
         text.push_str(&format!("ui_theme={}\n", self.ui_theme));
         if let Some(c) = self.classic {
             text.push_str(&format!("classic={}\n", c.encode()));
+        }
+        if let Some(p) = self.wall_palette {
+            let hex: Vec<String> = p
+                .iter()
+                .map(|c| format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]))
+                .collect();
+            text.push_str(&format!("wall_palette={}\n", hex.join(",")));
         }
         text.push_str(&format!("dock_hide_delay={}\n", self.dock_hide_delay));
         text.push_str(&format!("main_display={}\n", self.main_display));

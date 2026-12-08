@@ -1,4 +1,4 @@
-//! Whole-desktop colour themes: one palette restyles the bar, dock, notch,
+﻿//! Whole-desktop colour themes: one palette restyles the bar, dock, notch,
 //! menus and panels. Theme 0 is Azr's classic glass look.
 
 use crate::iconplate::TINT_CUSTOM;
@@ -40,18 +40,40 @@ pub const THEMES: [Theme; 7] = [
     t("Nord", [46, 52, 64], [136, 192, 208], [216, 222, 233], [163, 190, 140]),
     t("Catppuccin", [30, 30, 46], [203, 166, 247], [205, 214, 244], [166, 227, 161]),
     t("Tokyo Night", [26, 27, 38], [122, 162, 247], [192, 202, 245], [158, 206, 106]),
-    t("Rosé Pine", [25, 23, 36], [235, 188, 186], [224, 222, 244], [156, 207, 216]),
+    t("RosÃ© Pine", [25, 23, 36], [235, 188, 186], [224, 222, 244], [156, 207, 216]),
     t("Everforest", [45, 53, 59], [167, 192, 128], [211, 198, 170], [131, 192, 146]),
 ];
 
 pub const CLASSIC_NAME: &str = "Classic (Azr glass)";
 
+/// `ui_theme` value for the palette taken from the chosen wallpaper.
+pub const WALLPAPER: u8 = THEMES.len() as u8 + 1;
+pub const WALLPAPER_NAME: &str = "From wallpaper";
+
+fn from_palette(p: crate::wallpalette::Palette) -> Theme {
+    t(WALLPAPER_NAME, p[0], p[1], p[2], p[3])
+}
+
 /// The theme in use, or `None` for the classic look.
 pub fn active(s: &Settings) -> Option<Theme> {
+    if s.ui_theme == WALLPAPER {
+        return s.wall_palette.map(from_palette);
+    }
     (s.ui_theme as usize)
         .checked_sub(1)
         .and_then(|i| THEMES.get(i))
         .copied()
+}
+
+/// Theme the desktop from a wallpaper's palette (re-applies even when the
+/// wallpaper theme is already on, so a new wallpaper's colours take effect).
+pub fn apply_wallpaper(s: &mut Settings, palette: crate::wallpalette::Palette) {
+    s.wall_palette = Some(palette);
+    if s.ui_theme == WALLPAPER {
+        s.icon_tint_rgb = palette[1];
+    } else {
+        apply(s, WALLPAPER);
+    }
 }
 
 /// The palette the bracket bar draws with: the active theme, or Retro Sunset
@@ -149,8 +171,8 @@ impl SavedLook {
 /// Switch to theme `index` (0 = classic). Leaving classic remembers the
 /// classic settings; returning to it restores them.
 pub fn apply(s: &mut Settings, index: u8) {
-    let index = index.min(THEMES.len() as u8);
-    if index == s.ui_theme {
+    let index = index.min(WALLPAPER);
+    if index == s.ui_theme || (index == WALLPAPER && s.wall_palette.is_none()) {
         return;
     }
     if index == 0 {
@@ -164,8 +186,8 @@ pub fn apply(s: &mut Settings, index: u8) {
     if s.ui_theme == 0 {
         s.classic = Some(SavedLook::of(s));
     }
-    let th = THEMES[index as usize - 1];
     s.ui_theme = index;
+    let Some(th) = active(s) else { return };
     s.menubar_bracket = true;
     // Squarer corners, and the notch floats as a box under the bar.
     s.dock_round = 14;
@@ -219,5 +241,23 @@ mod tests {
         assert_eq!(back.ui_theme, 3);
         assert_eq!(back.classic, s.classic);
         assert_eq!(SavedLook::parse("1,2,true,false,nonsense,0,000000"), None);
+    }
+
+    #[test]
+    fn wallpaper_theme_uses_the_extracted_palette_and_survives_a_save() {
+        let mut s = Settings::default();
+        apply(&mut s, WALLPAPER);
+        assert_eq!(s.ui_theme, 0, "no palette yet: nothing to switch to");
+        let p = [[10, 12, 30], [200, 120, 40], [230, 220, 210], [60, 180, 170]];
+        apply_wallpaper(&mut s, p);
+        assert_eq!(s.ui_theme, WALLPAPER);
+        let th = active(&s).unwrap();
+        assert_eq!((th.fill, th.edge, th.text, th.accent), (p[0], p[1], p[2], p[3]));
+        assert_eq!(s.tint(), p[1]);
+        let q = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]];
+        apply_wallpaper(&mut s, q);
+        assert_eq!(s.tint(), q[1]);
+        let back = Settings::parse(&s.serialize());
+        assert_eq!((back.ui_theme, back.wall_palette), (WALLPAPER, Some(q)));
     }
 }

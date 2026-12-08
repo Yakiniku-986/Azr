@@ -90,6 +90,8 @@ const B_SEP: u32 = 60_002;
 const B_GAP: u32 = 60_003;
 /// Theme picker commands in the logo menu: `THEME_CMD + index`, 0 = classic.
 const THEME_CMD: usize = 130;
+/// Opens the wallpaper picker.
+const WALL_CMD: usize = 140;
 
 /// The bracket bar palette: the active theme, Retro Sunset otherwise.
 fn pal() -> azr_core::theme::Theme {
@@ -2145,7 +2147,7 @@ impl Bar {
     fn has_menu(id: u32) -> bool {
         matches!(
             id,
-            LOGO | APP | M_FILE | M_EDIT | M_VIEW | M_WIN | M_HELP | TRAY | PALETTE
+            LOGO | APP | M_FILE | M_EDIT | M_VIEW | M_WIN | M_HELP | TRAY
         ) || (NATIVE0..NATIVE0 + 20).contains(&id)
     }
 
@@ -2464,12 +2466,14 @@ impl Bar {
     fn theme_items(&self) -> Vec<Item> {
         let current = prefs::get().ui_theme as usize;
         let names = std::iter::once(azr_core::theme::CLASSIC_NAME)
-            .chain(azr_core::theme::THEMES.iter().map(|t| t.name));
+            .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
+            .chain(prefs::get().wall_palette.map(|_| azr_core::theme::WALLPAPER_NAME));
         let mut items = vec![Item::heading(&prefs::tr("Theme"))];
         for (i, name) in names.enumerate() {
             let mark = if i == current { "\u{2713} " } else { "    " };
             items.push(Item::action(THEME_CMD + i, &format!("{mark}{name}"), true));
         }
+        items.push(Item::action(WALL_CMD, prefs::tr("Wallpapers\u{2026}"), true));
         items.push(Item::separator());
         items
     }
@@ -2548,6 +2552,11 @@ impl Bar {
                     );
                 }
             }
+            // The palette button opens the wallpaper picker; themes stay on the logo menu.
+            PALETTE => {
+                self.close_menu();
+                crate::wallpick::toggle(&self.comp);
+            }
             // Win+V: clipboard history.
             CLIP => {
                 self.close_menu();
@@ -2603,10 +2612,11 @@ impl Bar {
         let target = self.menu_target;
         self.close_menu();
         match cmd {
-            c if (THEME_CMD..=THEME_CMD + azr_core::theme::THEMES.len()).contains(&c) => {
+            c if (THEME_CMD..=THEME_CMD + azr_core::theme::WALLPAPER as usize).contains(&c) => {
                 let index = (c - THEME_CMD) as u8;
                 return prefs::update(|s| azr_core::theme::apply(s, index));
             }
+            WALL_CMD => return crate::wallpick::toggle(&self.comp),
             c if (WS_CMD..WS_CMD + WS_MAX).contains(&c) => return self.switch_desk(c - WS_CMD),
             WS_NEW => return keys::chord(&[keys::WIN, keys::CTRL, 0x44]),
             WS_CLOSE => return keys::chord(&[keys::WIN, keys::CTRL, 0x73]),
