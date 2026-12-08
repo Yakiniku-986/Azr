@@ -27,6 +27,7 @@ pub fn init() -> bool {
         }
     };
     log::line("prefs", "Azr Hardened settings loaded");
+    azr_platform::text::set_mono(s.ui_theme != 0);
     *CUR.lock().unwrap() = Some(s);
     fresh
 }
@@ -56,6 +57,7 @@ pub fn update_with(save: bool, f: impl FnOnce(&mut Settings)) {
     if s == before && !(save && dirty) {
         return;
     }
+    azr_platform::text::set_mono(s.ui_theme != 0);
     *CUR.lock().unwrap() = Some(s);
     DIRTY.store(!save, std::sync::atomic::Ordering::Relaxed);
     if save {
@@ -127,7 +129,14 @@ fn c(a: [u8; 4]) -> Color {
 }
 
 pub fn apply(base: GlassParams, l: &Look) -> GlassParams {
+    // Themes use squarer, terminal-like corners on every panel.
+    let radius = if get().ui_theme != 0 {
+        base.radius * 0.3
+    } else {
+        base.radius
+    };
     GlassParams {
+        radius,
         blur_sigma: l.blur_sigma,
         saturation: l.saturation,
         tint: c(l.tint),
@@ -174,6 +183,9 @@ fn note_missing(src: &'static str) {
 }
 
 pub fn accent() -> [u8; 3] {
+    if let Some(th) = azr_core::theme::active(&get()) {
+        return th.edge;
+    }
     let a = get().accent;
     if a == settings::ACCENT_MULTI {
         return azr_platform::sys::accent_color().unwrap_or(settings::ACCENTS[0]);

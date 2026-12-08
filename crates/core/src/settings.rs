@@ -323,6 +323,10 @@ pub struct Settings {
     pub menubar_workspaces: bool,
     /// Waybar-style menu bar: monospace text in bordered `[ ... ]` groups.
     pub menubar_bracket: bool,
+    /// Colour theme: 0 = classic glass, otherwise `theme::THEMES[ui_theme - 1]`.
+    pub ui_theme: u8,
+    /// Classic settings saved while a theme is on.
+    pub classic: Option<crate::theme::SavedLook>,
     /// Terminal command for the menu bar button; empty picks Windows Terminal, then PowerShell.
     pub terminal: ShortText,
     pub hot: [HotAction; 4],
@@ -414,6 +418,8 @@ impl Default for Settings {
             menubar_terminal: true,
             menubar_workspaces: true,
             menubar_bracket: false,
+            ui_theme: 0,
+            classic: None,
             terminal: ShortText::EMPTY,
             hot: [HotAction::None; 4],
             stage: false,
@@ -770,6 +776,12 @@ impl Settings {
                         s.menubar_bracket = b;
                     }
                 }
+                "ui_theme" => {
+                    if let Ok(n) = v.parse::<u8>() {
+                        s.ui_theme = n.min(crate::theme::THEMES.len() as u8);
+                    }
+                }
+                "classic" => s.classic = crate::theme::SavedLook::parse(v),
                 "terminal" => s.terminal = ShortText::new(v),
                 "clipboard_history" => {
                     if let Some(b) = parse_bool(v) {
@@ -1025,6 +1037,10 @@ impl Settings {
             self.menubar_bracket,
             self.terminal.as_str()
         ));
+        text.push_str(&format!("ui_theme={}\n", self.ui_theme));
+        if let Some(c) = self.classic {
+            text.push_str(&format!("classic={}\n", c.encode()));
+        }
         text.push_str(&format!("dock_hide_delay={}\n", self.dock_hide_delay));
         text.push_str(&format!("main_display={}\n", self.main_display));
         text.push_str(&format!(
@@ -1070,6 +1086,9 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 pub fn look(s: &Settings, system_dark: bool, material: Material) -> Look {
+    if let Some(l) = crate::theme::look(s) {
+        return l;
+    }
     let dark = match (material, s.theme) {
         (Material::Black, _) => true,
         (_, Theme::Auto) => system_dark,
@@ -1158,6 +1177,9 @@ pub fn look(s: &Settings, system_dark: bool, material: Material) -> Look {
 }
 
 pub fn bar_look(s: &Settings, system_dark: bool) -> Look {
+    if let Some(l) = crate::theme::look(s) {
+        return l;
+    }
     let mut t = s.clone();
     match s.menubar_style {
         BarStyle::Light => t.theme = Theme::Light,
@@ -1483,6 +1505,9 @@ menubar_material=true
 
 /// Independent Dock surface, including alpha-correct remote rendering fallback.
 pub fn dock_look(s: &Settings, system_dark: bool) -> Look {
+    if let Some(l) = crate::theme::look(s) {
+        return l;
+    }
     let mut look = look(s, system_dark, s.dock_material);
     let opacity = (s.dock_opacity.min(100) as f32 * 2.55).round() as u8;
     let blur = s.dock_blur.min(100) as f32 / 100.0;

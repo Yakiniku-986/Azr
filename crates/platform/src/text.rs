@@ -110,7 +110,22 @@ fn choose_icon_face(
     candidates.into_iter().find(|face| supports(face))
 }
 
+static MONO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Draw all UI text in the monospace face (themes turn this on).
+pub fn set_mono(on: bool) {
+    MONO.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn text_face_for(text: &str) -> &'static str {
+    if MONO.load(std::sync::atomic::Ordering::Relaxed) {
+        mono_face_for(text)
+    } else {
+        ui_face_for(text)
+    }
+}
+
+fn ui_face_for(text: &str) -> &'static str {
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
     > = std::sync::OnceLock::new();
@@ -300,7 +315,7 @@ pub fn mono_face_for(text: &str) -> &'static str {
     let face = if supports_glyphs(mono, text) {
         mono
     } else {
-        text_face_for(text)
+        ui_face_for(text)
     };
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= 512 {

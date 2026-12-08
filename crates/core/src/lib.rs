@@ -20,6 +20,7 @@ pub mod settings_layout;
 pub mod spotlight;
 pub mod stage;
 pub mod symbols;
+pub mod theme;
 pub mod trash;
 pub mod visibility;
 pub mod widgets;

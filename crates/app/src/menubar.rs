@@ -77,16 +77,24 @@ const STATS: u32 = 20;
 const MEDIA_ICON: u32 = 21;
 const MEDIA_PLAY: u32 = 22;
 const MEDIA_TEXT: u32 = 23;
+const PALETTE: u32 = 24;
+const BT: u32 = 25;
+const CLIP: u32 = 26;
+/// Bracket mode always shows at least this many desktop numbers, like Waybar's
+/// persistent workspaces; clicking a missing one creates desktops up to it.
+const WS_MIN: usize = 6;
 /// Decorations: drawn but never hovered or clicked.
 const B_OPEN: u32 = 60_000;
 const B_CLOSE: u32 = 60_001;
 const B_SEP: u32 = 60_002;
 const B_GAP: u32 = 60_003;
-/// Warm retro palette for the bracket bar.
-const B_TEXT: [u8; 3] = [221, 199, 161];
-const B_EDGE: [u8; 3] = [196, 164, 120];
-const B_FILL: [u8; 3] = [40, 36, 32];
-const B_GREEN: [u8; 3] = [152, 178, 124];
+/// Theme picker commands in the logo menu: `THEME_CMD + index`, 0 = classic.
+const THEME_CMD: usize = 130;
+
+/// The bracket bar palette: the active theme, Retro Sunset otherwise.
+fn pal() -> azr_core::theme::Theme {
+    azr_core::theme::bar_palette(&prefs::get())
+}
 const NATIVE0: u32 = 50;
 
 fn bracket() -> bool {
@@ -135,6 +143,8 @@ struct Bar {
     wifi: Option<bool>,
     wifi_bars: Option<u8>,
     bt: Option<bool>,
+    /// Bracket mode: the centred `[ user@host:~ ]` box, as (x0, x1).
+    center: Option<(f32, f32)>,
     radios: Option<radio::Radios>,
     dark_text: bool,
     shadow: bool,
@@ -477,6 +487,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         wifi: None,
         wifi_bars: azr_platform::wifi::link().map(|l| l.1),
         bt: None,
+        center: None,
         radios: Some(radios),
         dark_text: false,
         shadow: false,
@@ -546,7 +557,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 impl Bar {
     fn fg(&self) -> [u8; 3] {
         if bracket() {
-            B_TEXT
+            pal().text
         } else if self.shadow {
             [0, 0, 0]
         } else if self.dark_text {
@@ -914,6 +925,17 @@ impl Bar {
         } else {
             Vec::new()
         };
+        self.center = None;
+        if is_bracket && gap.is_none() {
+            let w = self.text_w(&center_label(), BAR_W) + 28.0 * d;
+            let x0 = ((self.screen.0 as f32 - w) / 2.0).round();
+            let free = self.left.iter().all(|p| p.x + p.w + 8.0 * d < x0)
+                && self.right.iter().all(|p| p.x > x0 + w + 8.0 * d);
+            if free {
+                self.center = Some((x0, x0 + w));
+                self.boxes.push((x0, x0 + w, false));
+            }
+        }
         let want_h = services::notch()
             .map(|(_, _, h)| h)
             .unwrap_or((26.0 * d).round() as i32);
@@ -943,31 +965,26 @@ impl Bar {
         let gap = it(B_GAP, 8.0 * d);
 
         let mut groups: Vec<Vec<LItem>> = Vec::new();
-        let mut first = vec![
-            it(LOGO, self.h as f32 * 0.95),
-            it(APP, t(&self.app_label(), BAR_W)),
-        ];
+        let mut first = vec![it(LOGO, self.h as f32 * 0.95), sep.clone()];
         if p.menubar_terminal {
-            first.push(sep.clone());
             first.push(it(TERM, icon));
         }
+        first.push(it(PALETTE, icon));
         groups.push(first);
         if p.menubar_workspaces {
             groups.push(
-                (0..self.desks.0.len().min(WS_MAX))
+                (0..self.desks.0.len().max(WS_MIN).min(WS_MAX))
                     .map(|i| it(WS0 + i as u32, 22.0 * d))
                     .collect(),
             );
         }
-        let now = services::now_playing();
-        if now.has_media {
-            groups.push(vec![
-                it(MEDIA_ICON, icon),
-                it(MEDIA_PLAY, icon),
-                sep.clone(),
-                it(MEDIA_TEXT, t(&media_label(&now), BAR_W)),
-            ]);
-        }
+        // Always shown, like Waybar's mpris module.
+        groups.push(vec![
+            it(MEDIA_ICON, icon),
+            it(MEDIA_PLAY, icon),
+            sep.clone(),
+            it(MEDIA_TEXT, t(&media_label(&services::now_playing()), BAR_W)),
+        ]);
         let mut left = Vec::new();
         for (i, g) in groups.into_iter().enumerate() {
             if i > 0 {
@@ -987,6 +1004,10 @@ impl Bar {
         if self.wifi.is_some() {
             status.push(it(WIFI, icon));
         }
+        if self.bt.is_some() {
+            status.push(it(BT, icon));
+        }
+        status.push(it(CLIP, icon));
         if self.input_utility.is_some() {
             status.push(it(INPUT_LANG, 31.0 * d));
         }
@@ -1004,7 +1025,7 @@ impl Bar {
         if p.stage {
             status.push(it(STAGEI, icon));
         }
-        status.push(it(SEARCH, icon));
+        // The bell opens the Control Center (toggles, media, sliders, notifications).
         status.push(it(CTRL, icon));
         let mut right = vec![
             open.clone(),
@@ -1040,12 +1061,12 @@ impl Bar {
         let line = d.round().max(1.0);
         for (x0, x1, green) in self.boxes.clone() {
             let w = (x1 - x0).round().max(4.0) as u32;
-            let edge = if green { B_GREEN } else { B_EDGE };
-            let key = format!("box|{w}|{h}|{edge:?}");
+            let edge = if green { pal().accent } else { pal().edge };
+            let key = format!("box|{w}|{h}|{edge:?}|{:?}", pal().fill);
             let surf = match self.cache.get(&key).cloned() {
                 Some(v) => Some(v),
                 None => {
-                    let data = framed_box(w, h, radius, line, B_FILL, 238, edge);
+                    let data = framed_box(w, h, radius, line, pal().fill, 238, edge);
                     self.gfx.surface_from_bgra(w, h, &data).ok().map(|s| {
                         let v = (s, w as i32, h as i32);
                         self.cache.insert(key, v.clone());
@@ -1523,9 +1544,9 @@ impl Bar {
     fn draw_bracket_item(&mut self, p: &Placed) {
         let (cx, cy) = (p.x + p.w / 2.0, self.h as f32 / 2.0);
         let edge = if self.box_is_green(cx) {
-            B_GREEN
+            pal().accent
         } else {
-            B_EDGE
+            pal().edge
         };
         match p.id {
             B_OPEN => self.small_text("[", 14.0, BAR_W, edge, cx, cy, 1.0),
@@ -1533,22 +1554,31 @@ impl Bar {
             B_SEP => self.small_text("|", 13.0, BAR_W, edge, cx, cy, 0.75),
             STATS => {
                 let s = self.stats_text();
-                self.small_text(&s, 13.0, BAR_W, B_TEXT, cx, cy, 1.0)
+                self.small_text(&s, 13.0, BAR_W, pal().text, cx, cy, 1.0)
             }
             // Segoe "MusicNote", then "Pause" / "Play".
-            MEDIA_ICON => self.draw_glyph_rgb("\u{EC4F}", cx, 13.0, 1.0, B_GREEN),
+            MEDIA_ICON => self.draw_glyph_rgb("\u{EC4F}", cx, 13.0, 1.0, pal().accent),
             MEDIA_PLAY => {
                 let glyph = if services::now_playing().playing {
                     "\u{E769}"
                 } else {
                     "\u{E768}"
                 };
-                self.draw_glyph_rgb(glyph, cx, 12.0, 1.0, B_GREEN)
+                self.draw_glyph_rgb(glyph, cx, 12.0, 1.0, pal().accent)
             }
             MEDIA_TEXT => {
-                let s = media_label(&services::now_playing());
-                self.small_text(&s, 13.0, BAR_W, B_GREEN, cx, cy, 1.0)
+                let now = services::now_playing();
+                let s = media_label(&now);
+                let op = if now.has_media { 1.0 } else { 0.6 };
+                self.small_text(&s, 13.0, BAR_W, pal().accent, cx, cy, op)
             }
+            // Segoe "Color" (palette), "Bluetooth", "Paste" (clipboard).
+            PALETTE => self.draw_glyph("\u{E790}", cx, 13.0, 0.95),
+            BT => {
+                let op = if self.bt == Some(true) { 0.95 } else { 0.45 };
+                self.draw_glyph("\u{E702}", cx, 13.0, op)
+            }
+            CLIP => self.draw_glyph("\u{E77F}", cx, 13.0, 0.95),
             _ => {}
         }
     }
@@ -1593,7 +1623,13 @@ impl Bar {
             rgb,
             x + w / 2.0,
             cy,
-            if current { 1.0 } else { 0.55 },
+            if current {
+                1.0
+            } else if index >= self.desks.0.len() {
+                0.28 // placeholder: no such desktop yet
+            } else {
+                0.55
+            },
         );
     }
 
@@ -1608,6 +1644,17 @@ impl Bar {
     }
 
     fn switch_desk(&mut self, index: usize) {
+        let count = self.desks.0.len().max(1);
+        if index >= count {
+            // Win+Ctrl+D creates a desktop and moves to it; repeat up to the one asked for.
+            for _ in 0..(index + 1 - count) {
+                keys::chord(&[keys::WIN, keys::CTRL, 0x44]);
+            }
+            self.refresh_desks();
+            self.desks.1 = index;
+            self.render();
+            return;
+        }
         let delta = index as i32 - self.desks.1 as i32;
         if delta == 0 {
             return;
@@ -1685,6 +1732,8 @@ impl Bar {
                     13.0,
                     0.95,
                 ),
+                // Bracket mode: a bell, like Waybar's notification module.
+                CTRL if bracket() => self.draw_glyph("\u{EA8F}", cx, 13.0, 0.95),
                 CTRL => self.draw_glyph("\u{E9E9}", cx, 13.0, 0.95),
                 SEARCH => self.draw_glyph("\u{E721}", cx, 13.0, 0.95),
                 STAGEI => self.draw_glyph("\u{E8A0}", cx, 13.0, 0.95),
@@ -1717,6 +1766,9 @@ impl Bar {
             self.shadow = false;
         }
         self.draw_items();
+        if let Some((x0, x1)) = self.center {
+            self.draw_text(&center_label(), BAR_W, x0, x1 - x0, 1.0);
+        }
         self.update_capsule();
     }
 
@@ -2093,7 +2145,7 @@ impl Bar {
     fn has_menu(id: u32) -> bool {
         matches!(
             id,
-            LOGO | APP | M_FILE | M_EDIT | M_VIEW | M_WIN | M_HELP | TRAY
+            LOGO | APP | M_FILE | M_EDIT | M_VIEW | M_WIN | M_HELP | TRAY | PALETTE
         ) || (NATIVE0..NATIVE0 + 20).contains(&id)
     }
 
@@ -2287,7 +2339,12 @@ impl Bar {
                     a(811, &prefs::tr("System Settings…")),
                 ]
             }
-            LOGO => vec![
+            PALETTE => {
+                let mut v = self.theme_items();
+                v.pop(); // trailing separator
+                v
+            }
+            LOGO => self.theme_items().into_iter().chain([
                 a(100, &prefs::tr("About This PC")),
                 Item::separator(),
                 a(101, &prefs::tr("System Settings…")),
@@ -2308,7 +2365,8 @@ impl Bar {
                 Item::separator(),
                 a(113, &prefs::tr("Lock Screen")),
                 a(114, &prefs::tr("Log Out…")),
-            ],
+            ])
+            .collect(),
             APP => {
                 let name = self.app_label();
                 vec![
@@ -2402,6 +2460,20 @@ impl Bar {
         }
     }
 
+    /// The theme picker at the top of the logo menu, current theme ticked.
+    fn theme_items(&self) -> Vec<Item> {
+        let current = prefs::get().ui_theme as usize;
+        let names = std::iter::once(azr_core::theme::CLASSIC_NAME)
+            .chain(azr_core::theme::THEMES.iter().map(|t| t.name));
+        let mut items = vec![Item::heading(&prefs::tr("Theme"))];
+        for (i, name) in names.enumerate() {
+            let mark = if i == current { "\u{2713} " } else { "    " };
+            items.push(Item::action(THEME_CMD + i, &format!("{mark}{name}"), true));
+        }
+        items.push(Item::separator());
+        items
+    }
+
     fn show_tray_context(&mut self, index: usize) {
         let Some(app) = self.tray_list.get(index) else {
             return;
@@ -2466,6 +2538,21 @@ impl Bar {
                     );
                 }
             }
+            BT => {
+                if let Some((x, _)) = self.rect_of(BT) {
+                    crate::netmenu::show(
+                        &self.comp,
+                        crate::netmenu::Which::Bluetooth,
+                        crate::netmenu::Anchor::Below(x as i32, self.h),
+                        self.dpi,
+                    );
+                }
+            }
+            // Win+V: clipboard history.
+            CLIP => {
+                self.close_menu();
+                keys::chord(&[keys::WIN, 0x56]);
+            }
             BATT => launch::open("ms-settings:batterysaver"),
             INPUT_LANG => {
                 if self.open.is_some() {
@@ -2516,6 +2603,10 @@ impl Bar {
         let target = self.menu_target;
         self.close_menu();
         match cmd {
+            c if (THEME_CMD..=THEME_CMD + azr_core::theme::THEMES.len()).contains(&c) => {
+                let index = (c - THEME_CMD) as u8;
+                return prefs::update(|s| azr_core::theme::apply(s, index));
+            }
             c if (WS_CMD..WS_CMD + WS_MAX).contains(&c) => return self.switch_desk(c - WS_CMD),
             WS_NEW => return keys::chord(&[keys::WIN, keys::CTRL, 0x44]),
             WS_CLOSE => return keys::chord(&[keys::WIN, keys::CTRL, 0x73]),
@@ -3055,6 +3146,9 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// "Artist - Title" for the bar, cut to fit.
 fn media_label(now: &services::NowPlaying) -> String {
+    if !now.has_media {
+        return "Nothing playing".to_string();
+    }
     let s = match (now.artist.trim(), now.title.trim()) {
         ("", t) => t.to_string(),
         (a, "") => a.to_string(),
@@ -3069,6 +3163,13 @@ fn media_label(now: &services::NowPlaying) -> String {
 }
 
 /// Spans of each `[ ... ]` group in bracket mode, and whether it holds the media controls.
+/// `user@host:~`, like a shell prompt title.
+fn center_label() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let host = std::env::var("COMPUTERNAME").unwrap_or_default();
+    format!("{user}@{host}:~")
+}
+
 fn bracket_boxes(left: &[Placed], right: &[Placed]) -> Vec<(f32, f32, bool)> {
     let mut items: Vec<Placed> = left.iter().chain(right.iter()).copied().collect();
     items.sort_by(|a, b| a.x.total_cmp(&b.x));

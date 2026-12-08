@@ -938,7 +938,12 @@ impl Notch {
         z.h = z.h.round();
         let gap = island_gap(self.dpi);
         if gap > 0.0 {
-            z.radius = (z.h / 2.0).min(36.0 * self.dpi);
+            z.radius = if crate::prefs::get().ui_theme != 0 {
+                // Themes float the notch as a box matching the bar's groups.
+                (5.0 * self.dpi).min(z.h / 2.0)
+            } else {
+                (z.h / 2.0).min(36.0 * self.dpi)
+            };
         }
         ISLAND_GAP.store(gap.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.body.set_island(gap, self.shown);

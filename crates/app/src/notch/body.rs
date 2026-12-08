@@ -16,6 +16,12 @@ pub const ONYX: (u8, u8, u8) = (10, 10, 12);
 pub fn glass_params(radius: f32) -> GlassParams {
     let look = crate::prefs::look(crate::prefs::Role::Notch);
     let mut g = crate::prefs::apply(GlassParams::dark((10.0, 10.0), radius), &look);
+    if crate::prefs::get().ui_theme != 0 {
+        // Themed: keep the palette's fill and border, at the radius asked for.
+        g.radius = radius;
+        g.highlight = 0.0;
+        return g;
+    }
     if is_black() {
         g.tint = Color {
             A: 255,

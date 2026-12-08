@@ -219,6 +219,7 @@ enum Action {
     TerminalButton,
     WorkspacesButton,
     BracketBar,
+    UiTheme(u8),
     NotchOn,
     HoverOpen,
     WinShadow,
@@ -2325,6 +2326,15 @@ impl Win {
                     s.accent as usize + 1
                 };
                 let mut theme = vec![
+                    RowDef::Choice(
+                        prefs::tr("Theme"),
+                        std::iter::once(azr_core::theme::CLASSIC_NAME)
+                            .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
+                            .enumerate()
+                            .map(|(i, name)| (name.to_string(), Action::UiTheme(i as u8)))
+                            .collect(),
+                        s.ui_theme as usize,
+                    ),
                     RowDef::Swatches(prefs::tr("Color"), accent_idx),
                     RowDef::Thumbs(
                         prefs::tr("Icon & widget style"),
@@ -3742,6 +3752,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WorkspacesButton) => {
                     prefs::update(|s| s.menubar_workspaces = !s.menubar_workspaces)
                 }
+                Some(Action::UiTheme(i)) => prefs::update(|s| azr_core::theme::apply(s, i)),
                 Some(Action::BracketBar) => {
                     prefs::update(|s| s.menubar_bracket = !s.menubar_bracket)
                 }
