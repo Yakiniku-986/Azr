@@ -6,6 +6,7 @@ mod shadow;
 mod views;
 
 use crate::dock::menu::{Item as MItem, Menu, MENU_CLOSE, MENU_PICK};
+use crate::services::TapCommands;
 use crate::strip::Strip;
 use azr_core::island::calendar;
 use azr_core::island::timer::{Phase, Timer};
@@ -400,7 +401,8 @@ impl Notch {
                     } else {
                         media::spawn(move || post(hw, WM_MEDIA))
                     }
-                },
+                }
+                .tap_commands(),
                 has_media: false,
                 title: String::new(),
                 artist: String::new(),
@@ -1263,6 +1265,12 @@ impl Notch {
             }
         }
         if changed {
+            crate::services::set_now_playing(crate::services::NowPlaying {
+                has_media: self.has_media,
+                title: self.title.clone(),
+                artist: self.artist.clone(),
+                playing: self.playing,
+            });
             let track = if self.has_media {
                 format!("{}\u{1}{}", self.title, self.artist)
             } else {

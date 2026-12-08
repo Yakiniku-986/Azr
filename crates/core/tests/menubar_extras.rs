@@ -16,6 +16,7 @@ fn custom_tint_and_menu_bar_buttons_survive_a_save() {
     s.icon_tint_rgb = [0x12, 0xAB, 0xEF];
     s.menubar_terminal = false;
     s.menubar_workspaces = false;
+    s.menubar_bracket = true;
     s.terminal = azr_core::settings::ShortText::new(r#""C:\Tools\alacritty.exe" --title Azr"#);
     let back = Settings::parse(&s.serialize());
     assert_eq!(back.icon_tint, TINT_CUSTOM);
@@ -23,6 +24,7 @@ fn custom_tint_and_menu_bar_buttons_survive_a_save() {
     assert_eq!(back.tint(), [0x12, 0xAB, 0xEF]);
     assert!(!back.menubar_terminal);
     assert!(!back.menubar_workspaces);
+    assert!(back.menubar_bracket);
     assert_eq!(back.terminal.as_str(), s.terminal.as_str());
 }
 

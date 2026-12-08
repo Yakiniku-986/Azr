@@ -3,7 +3,7 @@ use crate::popup::Popup;
 use crate::{prefs, services};
 use azr_core::menubar::{self as lay, Gap, Item as LItem, Placed};
 use azr_platform::icons::Bitmap;
-use azr_platform::text::{measure, render, render_icon, Style};
+use azr_platform::text::{render_icon, Style};
 use azr_platform::wins::{enumerate, focus, tracker};
 use azr_platform::{keys, launch, log, radio, shell, sys, time};
 use azr_ui::gfx::Gfx;
@@ -72,7 +72,43 @@ const TRAY_CARD: Card = Card {
     pad: 4.0,
     min_w: 150.0,
 };
+// Bracket (Waybar-style) bar items.
+const STATS: u32 = 20;
+const MEDIA_ICON: u32 = 21;
+const MEDIA_PLAY: u32 = 22;
+const MEDIA_TEXT: u32 = 23;
+/// Decorations: drawn but never hovered or clicked.
+const B_OPEN: u32 = 60_000;
+const B_CLOSE: u32 = 60_001;
+const B_SEP: u32 = 60_002;
+const B_GAP: u32 = 60_003;
+/// Warm retro palette for the bracket bar.
+const B_TEXT: [u8; 3] = [221, 199, 161];
+const B_EDGE: [u8; 3] = [196, 164, 120];
+const B_FILL: [u8; 3] = [40, 36, 32];
+const B_GREEN: [u8; 3] = [152, 178, 124];
 const NATIVE0: u32 = 50;
+
+fn bracket() -> bool {
+    prefs::get().menubar_bracket
+}
+
+/// Text measuring and drawing in the bar's face: monospace in bracket mode.
+fn measure(text: &str, style: &Style) -> (i32, i32) {
+    if bracket() {
+        azr_platform::text::measure_face(text, style, azr_platform::text::mono_face_for(text))
+    } else {
+        azr_platform::text::measure(text, style)
+    }
+}
+
+fn render(text: &str, style: &Style, w: i32, h: i32) -> Option<Bitmap> {
+    if bracket() {
+        azr_platform::text::render_face(text, style, azr_platform::text::mono_face_for(text), w, h)
+    } else {
+        azr_platform::text::render(text, style, w, h)
+    }
+}
 const NATIVE_CMD: usize = 100_000;
 
 struct Bar {
@@ -119,6 +155,11 @@ struct Bar {
     input_switch_reply: Option<std::sync::mpsc::Receiver<Option<char>>>,
     /// Virtual desktop names and the index of the current one.
     desks: (Vec<String>, usize),
+    cpu_prev: Option<(u64, u64)>,
+    cpu: u8,
+    ram: u8,
+    /// Bracket mode group boxes: left x, right x, green (media) or not.
+    boxes: Vec<(f32, f32, bool)>,
 }
 
 struct Ctl {
@@ -454,6 +495,10 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         input_reply: None,
         input_switch_reply: None,
         desks: azr_platform::vdesk::list(),
+        cpu_prev: sys::cpu_times(),
+        cpu: 0,
+        ram: sys::memory_load().unwrap_or(0),
+        boxes: Vec::new(),
     });
     bar.apply_bg();
     bar.refresh_input_utility();
@@ -500,7 +545,9 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 impl Bar {
     fn fg(&self) -> [u8; 3] {
-        if self.shadow {
+        if bracket() {
+            B_TEXT
+        } else if self.shadow {
             [0, 0, 0]
         } else if self.dark_text {
             [18, 18, 22]
@@ -513,6 +560,13 @@ impl Bar {
         use azr_core::settings::BarStyle;
         let p = prefs::get();
         let d = self.dpi;
+        if p.menubar_bracket {
+            // The bar itself is clear; each group draws its own box.
+            let _ = self.popup.panel.set_rect(0.0, 0.0, 0.0, 0.0);
+            let _ = self.bg.SetOpacity(0.0);
+            let _ = self.hair.SetOpacity(0.0);
+            return;
+        }
         let flat = if p.menubar_glass && !p.menubar_material {
             Some(match p.menubar_style {
                 BarStyle::Light => (248, 248, 250),
@@ -638,7 +692,9 @@ impl Bar {
         use azr_core::settings::BarStyle;
         let before = self.dark_text;
         let p = prefs::get();
-        self.dark_text = if p.menubar_material {
+        self.dark_text = if p.menubar_bracket {
+            false
+        } else if p.menubar_material {
             !prefs::look(prefs::Role::Themed).dark
         } else {
             p.menubar_glass && p.menubar_style == BarStyle::Light
@@ -839,13 +895,25 @@ impl Bar {
                 width: icon_w,
             });
         }
+        let is_bracket = prefs::get().menubar_bracket;
+        let (left, right) = if is_bracket {
+            self.bracket_items()
+        } else {
+            (left, right)
+        };
         let gap = services::notch().map(|(l, r, _)| Gap {
             left: l as f32,
             right: r as f32,
         });
-        let (l, r) = lay::layout(self.screen.0 as f32, 6.0 * d, &left, &right, gap);
+        let margin = if is_bracket { 10.0 * d } else { 6.0 * d };
+        let (l, r) = lay::layout(self.screen.0 as f32, margin, &left, &right, gap);
         self.left = l;
         self.right = r;
+        self.boxes = if is_bracket {
+            bracket_boxes(&self.left, &self.right)
+        } else {
+            Vec::new()
+        };
         let want_h = services::notch()
             .map(|(_, _, h)| h)
             .unwrap_or((26.0 * d).round() as i32);
@@ -858,6 +926,144 @@ impl Bar {
             self.apply_bg();
             shell::appbar::reserve_top(self.popup.hwnd, self.screen.0, self.h);
         }
+    }
+
+    /// Waybar-style items: `[ logo app >_ ] [ 1 2 3 ] [ ♫ ▶ | artist ]` on the left,
+    /// `[ CPU | RAM ] [ clock | status icons ]` on the right.
+    fn bracket_items(&self) -> (Vec<LItem>, Vec<LItem>) {
+        let d = self.dpi;
+        let p = prefs::get();
+        let pad = 5.0 * d;
+        let t = |s: &str, wgt: i32| self.text_w(s, wgt) + 2.0 * pad;
+        let it = |id: u32, width: f32| LItem { id, width };
+        let icon = 24.0 * d;
+        let open = it(B_OPEN, 14.0 * d);
+        let close = it(B_CLOSE, 14.0 * d);
+        let sep = it(B_SEP, 12.0 * d);
+        let gap = it(B_GAP, 8.0 * d);
+
+        let mut groups: Vec<Vec<LItem>> = Vec::new();
+        let mut first = vec![
+            it(LOGO, self.h as f32 * 0.95),
+            it(APP, t(&self.app_label(), BAR_W)),
+        ];
+        if p.menubar_terminal {
+            first.push(sep.clone());
+            first.push(it(TERM, icon));
+        }
+        groups.push(first);
+        if p.menubar_workspaces {
+            groups.push(
+                (0..self.desks.0.len().min(WS_MAX))
+                    .map(|i| it(WS0 + i as u32, 22.0 * d))
+                    .collect(),
+            );
+        }
+        let now = services::now_playing();
+        if now.has_media {
+            groups.push(vec![
+                it(MEDIA_ICON, icon),
+                it(MEDIA_PLAY, icon),
+                sep.clone(),
+                it(MEDIA_TEXT, t(&media_label(&now), BAR_W)),
+            ]);
+        }
+        let mut left = Vec::new();
+        for (i, g) in groups.into_iter().enumerate() {
+            if i > 0 {
+                left.push(gap.clone());
+            }
+            left.push(open.clone());
+            left.extend(g);
+            left.push(close.clone());
+        }
+
+        // Right side, in visual (left-to-right) order; reversed at the end
+        // because the layout places right items from the screen edge inwards.
+        let mut status = vec![it(CLOCK, t(&self.clock_text(), BAR_W)), sep];
+        if p.menubar_desktop {
+            status.push(it(DESKTOP, icon));
+        }
+        if self.wifi.is_some() {
+            status.push(it(WIFI, icon));
+        }
+        if self.input_utility.is_some() {
+            status.push(it(INPUT_LANG, 31.0 * d));
+        }
+        if let Some(sys::BatteryStatus { percent: pct, .. }) = self.battery {
+            let extra = if p.battery_pct == 2 {
+                self.small_w(&format!("{pct}%"), 12.0, BAR_W) + 5.0 * d
+            } else {
+                0.0
+            };
+            status.push(it(BATT, 44.0 * d + extra));
+        }
+        if p.menubar_tray {
+            status.push(it(TRAY, icon));
+        }
+        if p.stage {
+            status.push(it(STAGEI, icon));
+        }
+        status.push(it(SEARCH, icon));
+        status.push(it(CTRL, icon));
+        let mut right = vec![
+            open.clone(),
+            it(STATS, t(&self.stats_text(), BAR_W)),
+            close.clone(),
+            gap,
+        ];
+        right.push(open);
+        right.extend(status);
+        right.push(close);
+        right.reverse();
+        (left, right)
+    }
+
+    fn stats_text(&self) -> String {
+        format!("CPU:{:>2}% | RAM:{:>2}%", self.cpu, self.ram)
+    }
+
+    fn sample_stats(&mut self) {
+        if let (Some(prev), Some(now)) = (self.cpu_prev, sys::cpu_times()) {
+            self.cpu = azr_core::widgets::cpu_percent(prev, now);
+            self.cpu_prev = Some(now);
+        }
+        self.ram = sys::memory_load().unwrap_or(self.ram);
+    }
+
+    /// Bordered boxes behind each bracket group, drawn before the items.
+    fn draw_boxes(&mut self) {
+        let d = self.dpi;
+        let inset = (3.0 * d).round();
+        let h = (self.h as f32 - 2.0 * inset).max(8.0).round() as u32;
+        let radius = 4.0 * d;
+        let line = d.round().max(1.0);
+        for (x0, x1, green) in self.boxes.clone() {
+            let w = (x1 - x0).round().max(4.0) as u32;
+            let edge = if green { B_GREEN } else { B_EDGE };
+            let key = format!("box|{w}|{h}|{edge:?}");
+            let surf = match self.cache.get(&key).cloned() {
+                Some(v) => Some(v),
+                None => {
+                    let data = framed_box(w, h, radius, line, B_FILL, 238, edge);
+                    self.gfx.surface_from_bgra(w, h, &data).ok().map(|s| {
+                        let v = (s, w as i32, h as i32);
+                        self.cache.insert(key, v.clone());
+                        v
+                    })
+                }
+            };
+            if let Some((s, sw, sh)) = surf {
+                let layer = self.layer.clone();
+                self.sprite(&layer, &s, x0.round(), inset, sw as f32, sh as f32, 1.0);
+            }
+        }
+    }
+
+    fn box_is_green(&self, x: f32) -> bool {
+        self.boxes
+            .iter()
+            .any(|(x0, x1, green)| *green && x >= *x0 && x < *x1)
     }
 
     fn app_label(&self) -> String {
@@ -896,6 +1102,9 @@ impl Bar {
             );
             format!("{h12}:{:02} {ap}", n.minute)
         };
+        if bracket() {
+            return time;
+        }
         match lang {
             azr_core::i18n::Lang::En => format!("{} {} {}  {}", days[wd % 7], mon, n.day, time),
             azr_core::i18n::Lang::Vi => format!("{} {} {}  {}", days[wd % 7], n.day, mon, time),
@@ -1019,12 +1228,15 @@ impl Bar {
     }
 
     fn draw_glyph(&mut self, glyph: &str, cx: f32, size: f32, op: f32) {
+        self.draw_glyph_rgb(glyph, cx, size, op, self.fg());
+    }
+
+    fn draw_glyph_rgb(&mut self, glyph: &str, cx: f32, size: f32, op: f32, rgb: [u8; 3]) {
         if let Some(sym) = azr_core::symbols::for_glyph(glyph) {
-            self.draw_sym(sym, cx, size, op);
+            self.draw_colored_sym(sym, cx, size, op, rgb);
             return;
         }
         let px = (size * self.dpi).round() as i32;
-        let rgb = self.fg();
         let key = format!("g|{px}|{rgb:?}|{glyph}");
         let hit = self.cache.get(&key).cloned();
         let (surf, w, h) = match hit {
@@ -1307,6 +1519,40 @@ impl Bar {
         }
     }
 
+    /// Bracket mode pieces: `[`, `]`, `|`, CPU/RAM text and the media controls.
+    fn draw_bracket_item(&mut self, p: &Placed) {
+        let (cx, cy) = (p.x + p.w / 2.0, self.h as f32 / 2.0);
+        let edge = if self.box_is_green(cx) {
+            B_GREEN
+        } else {
+            B_EDGE
+        };
+        match p.id {
+            B_OPEN => self.small_text("[", 14.0, BAR_W, edge, cx, cy, 1.0),
+            B_CLOSE => self.small_text("]", 14.0, BAR_W, edge, cx, cy, 1.0),
+            B_SEP => self.small_text("|", 13.0, BAR_W, edge, cx, cy, 0.75),
+            STATS => {
+                let s = self.stats_text();
+                self.small_text(&s, 13.0, BAR_W, B_TEXT, cx, cy, 1.0)
+            }
+            // Segoe "MusicNote", then "Pause" / "Play".
+            MEDIA_ICON => self.draw_glyph_rgb("\u{EC4F}", cx, 13.0, 1.0, B_GREEN),
+            MEDIA_PLAY => {
+                let glyph = if services::now_playing().playing {
+                    "\u{E769}"
+                } else {
+                    "\u{E768}"
+                };
+                self.draw_glyph_rgb(glyph, cx, 12.0, 1.0, B_GREEN)
+            }
+            MEDIA_TEXT => {
+                let s = media_label(&services::now_playing());
+                self.small_text(&s, 13.0, BAR_W, B_GREEN, cx, cy, 1.0)
+            }
+            _ => {}
+        }
+    }
+
     /// One desktop switcher button: its number, on a pill when it is the current desktop.
     fn draw_workspace(&mut self, index: usize, x: f32, w: f32) {
         let d = self.dpi;
@@ -1396,6 +1642,9 @@ impl Bar {
         let lefts = self.left.clone();
         let rights = self.right.clone();
         let (app, clock) = (self.app_label(), self.clock_text());
+        for p in lefts.iter().chain(rights.iter()) {
+            self.draw_bracket_item(p);
+        }
         for p in &lefts {
             match p.id {
                 LOGO => self.draw_logo(p.x, p.w),
@@ -1460,7 +1709,9 @@ impl Bar {
         }
         self.input_labels.clear();
         self.update_text_color();
-        if !self.dark_text && !prefs::get().menubar_glass && !prefs::get().menubar_material {
+        if bracket() {
+            self.draw_boxes();
+        } else if !self.dark_text && !prefs::get().menubar_glass && !prefs::get().menubar_material {
             self.shadow = true;
             self.draw_items();
             self.shadow = false;
@@ -1834,7 +2085,9 @@ impl Bar {
     }
 
     fn id_at(&self, x: f32) -> Option<u32> {
-        lay::hit(&self.left, x).or_else(|| lay::hit(&self.right, x))
+        lay::hit(&self.left, x)
+            .or_else(|| lay::hit(&self.right, x))
+            .filter(|id| *id < B_OPEN)
     }
 
     fn has_menu(id: u32) -> bool {
@@ -2226,6 +2479,11 @@ impl Bar {
                 self.close_menu();
                 self.launch_terminal();
             }
+            MEDIA_PLAY | MEDIA_TEXT => {
+                services::media_command(azr_platform::media::Command::PlayPause)
+            }
+            MEDIA_ICON => services::media_command(azr_platform::media::Command::Next),
+            STATS => launch::task_manager(),
             n if n >= WS0 && n < WS0 + WS_MAX as u32 => {
                 self.close_menu();
                 self.switch_desk((n - WS0) as usize);
@@ -2697,6 +2955,13 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER if wp.0 == T_POWER => {
             refresh_battery();
+            with_bar(|b| {
+                if bracket() && b.open.is_none() {
+                    b.sample_stats();
+                    b.relayout();
+                    b.render();
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_SIG => {
@@ -2786,6 +3051,108 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+/// "Artist - Title" for the bar, cut to fit.
+fn media_label(now: &services::NowPlaying) -> String {
+    let s = match (now.artist.trim(), now.title.trim()) {
+        ("", t) => t.to_string(),
+        (a, "") => a.to_string(),
+        (a, t) => format!("{a} - {t}"),
+    };
+    const MAX: usize = 34;
+    if s.chars().count() > MAX {
+        format!("{}…", s.chars().take(MAX - 1).collect::<String>())
+    } else {
+        s
+    }
+}
+
+/// Spans of each `[ ... ]` group in bracket mode, and whether it holds the media controls.
+fn bracket_boxes(left: &[Placed], right: &[Placed]) -> Vec<(f32, f32, bool)> {
+    let mut items: Vec<Placed> = left.iter().chain(right.iter()).copied().collect();
+    items.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let mut out = Vec::new();
+    let mut open: Option<(f32, bool)> = None;
+    let mut last_end = 0.0;
+    for p in &items {
+        match p.id {
+            B_OPEN => {
+                if let Some((x0, green)) = open.take() {
+                    out.push((x0, last_end, green));
+                }
+                open = Some((p.x, false));
+            }
+            B_CLOSE => {
+                if let Some((x0, green)) = open.take() {
+                    out.push((x0, p.x + p.w, green));
+                }
+            }
+            B_GAP => {
+                if let Some((x0, green)) = open.take() {
+                    out.push((x0, last_end, green));
+                }
+            }
+            MEDIA_ICON | MEDIA_PLAY | MEDIA_TEXT => {
+                if let Some((_, green)) = open.as_mut() {
+                    *green = true;
+                }
+            }
+            _ => {}
+        }
+        last_end = p.x + p.w;
+    }
+    if let Some((x0, green)) = open {
+        out.push((x0, last_end, green));
+    }
+    out
+}
+
+/// A premultiplied BGRA rounded box: `fill` at `fill_a`, with a `line`-thick `edge` border.
+fn framed_box(
+    w: u32,
+    h: u32,
+    radius: f32,
+    line: f32,
+    fill: [u8; 3],
+    fill_a: u8,
+    edge: [u8; 3],
+) -> Vec<u8> {
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let (wf, hf) = (w as f32, h as f32);
+    let r = radius.min(wf / 2.0).min(hf / 2.0);
+    // Signed distance to a rounded rectangle (negative inside).
+    let sd = |x: f32, y: f32, inset: f32| {
+        let (hx, hy) = (wf / 2.0 - inset, hf / 2.0 - inset);
+        let rr = (r - inset).max(0.0);
+        let qx = (x - wf / 2.0).abs() - (hx - rr);
+        let qy = (y - hf / 2.0).abs() - (hy - rr);
+        let ox = qx.max(0.0);
+        let oy = qy.max(0.0);
+        (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rr
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let outer = (0.5 - sd(fx, fy, 0.0)).clamp(0.0, 1.0);
+            if outer <= 0.0 {
+                continue;
+            }
+            let inner = (0.5 - sd(fx, fy, line)).clamp(0.0, 1.0);
+            let fa = fill_a as f32 / 255.0;
+            // Border where outer but not inner; fill inside.
+            let edge_a = outer * (1.0 - inner);
+            let fill_cov = inner * fa;
+            let a = (edge_a + fill_cov).min(1.0);
+            let i = ((y * w + x) * 4) as usize;
+            for (c, ch) in [(0usize, 2usize), (1, 1), (2, 0)] {
+                out[i + c] =
+                    (edge[ch] as f32 * edge_a + fill[ch] as f32 * fill_cov).min(255.0) as u8;
+            }
+            out[i + 3] = (a * 255.0) as u8;
+        }
+    }
+    out
 }
 
 /// A premultiplied BGRA capsule of `rgb` at `alpha`, anti-aliased at the ends.

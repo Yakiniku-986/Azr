@@ -321,6 +321,8 @@ pub struct Settings {
     pub menubar_tray: bool,
     pub menubar_terminal: bool,
     pub menubar_workspaces: bool,
+    /// Waybar-style menu bar: monospace text in bordered `[ ... ]` groups.
+    pub menubar_bracket: bool,
     /// Terminal command for the menu bar button; empty picks Windows Terminal, then PowerShell.
     pub terminal: ShortText,
     pub hot: [HotAction; 4],
@@ -411,6 +413,7 @@ impl Default for Settings {
             menubar_tray: false,
             menubar_terminal: true,
             menubar_workspaces: true,
+            menubar_bracket: false,
             terminal: ShortText::EMPTY,
             hot: [HotAction::None; 4],
             stage: false,
@@ -762,6 +765,11 @@ impl Settings {
                         s.menubar_workspaces = b;
                     }
                 }
+                "menubar_bracket" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.menubar_bracket = b;
+                    }
+                }
                 "terminal" => s.terminal = ShortText::new(v),
                 "clipboard_history" => {
                     if let Some(b) = parse_bool(v) {
@@ -1008,12 +1016,13 @@ impl Settings {
             }
         }
         text.push_str(&format!(
-            "icon_tint_rgb={:02X}{:02X}{:02X}\nmenubar_terminal={}\nmenubar_workspaces={}\nterminal={}\n",
+            "icon_tint_rgb={:02X}{:02X}{:02X}\nmenubar_terminal={}\nmenubar_workspaces={}\nmenubar_bracket={}\nterminal={}\n",
             self.icon_tint_rgb[0],
             self.icon_tint_rgb[1],
             self.icon_tint_rgb[2],
             self.menubar_terminal,
             self.menubar_workspaces,
+            self.menubar_bracket,
             self.terminal.as_str()
         ));
         text.push_str(&format!("dock_hide_delay={}\n", self.dock_hide_delay));

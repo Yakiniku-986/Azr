@@ -259,14 +259,69 @@ fn font(style: &Style, face: &str) -> windows::Win32::Graphics::Gdi::HFONT {
     }
 }
 
+/// The first installed monospace face, Nerd Fonts first, for the bracket menu bar.
+pub fn mono_face() -> &'static str {
+    static FACE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    FACE.get_or_init(|| {
+        [
+            "Iosevka NF",
+            "Iosevka Nerd Font",
+            "IosevkaTerm NF",
+            "IosevkaTerm Nerd Font",
+            "Iosevka",
+            "JetBrainsMono NF",
+            "JetBrainsMono Nerd Font",
+            "CaskaydiaCove NF",
+            "CaskaydiaCove Nerd Font",
+            "Cascadia Mono",
+            "Consolas",
+        ]
+        .into_iter()
+        .find(|face| font_exists(face))
+        .unwrap_or("Consolas")
+    })
+}
+
+/// `mono_face()` when it has every glyph of `text`, otherwise the UI face that does.
+pub fn mono_face_for(text: &str) -> &'static str {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(face) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(text)
+        .copied()
+    {
+        return face;
+    }
+    let mono = mono_face();
+    let face = if supports_glyphs(mono, text) {
+        mono
+    } else {
+        text_face_for(text)
+    };
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= 512 {
+        cache.clear();
+    }
+    cache.insert(text.to_owned(), face);
+    face
+}
+
 pub fn measure(text: &str, style: &Style) -> (i32, i32) {
+    measure_face(text, style, text_face_for(text))
+}
+
+pub fn measure_face(text: &str, style: &Style, face: &str) -> (i32, i32) {
     unsafe {
         let dc = CreateCompatibleDC(None);
         let big = Style {
             px: style.px * SS,
             weight: style.weight,
         };
-        let f = font(&big, text_face_for(text));
+        let f = font(&big, face);
         let old = SelectObject(dc, HGDIOBJ(f.0));
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut sz = SIZE::default();

@@ -93,6 +93,62 @@ pub fn register_bar(h: HWND) {
     BAR.store(h.0 as isize, Ordering::Relaxed);
 }
 
+/// What the notch's media session is playing, shared with the menu bar.
+#[derive(Clone, Default, PartialEq)]
+pub struct NowPlaying {
+    pub has_media: bool,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+}
+
+static NOW_PLAYING: std::sync::Mutex<Option<NowPlaying>> = std::sync::Mutex::new(None);
+static MEDIA_CMD: std::sync::Mutex<Option<Sender<azr_platform::media::Command>>> =
+    std::sync::Mutex::new(None);
+
+pub fn set_now_playing(now: NowPlaying) {
+    let mut cur = NOW_PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    if cur.as_ref() == Some(&now) {
+        return;
+    }
+    *cur = Some(now);
+    drop(cur);
+    let bar = BAR.load(Ordering::Relaxed);
+    if bar != 0 {
+        unsafe {
+            // WM_NOTCH: the bar relays out and repaints.
+            let _ = PostMessageW(Some(HWND(bar as *mut _)), WM_APP + 71, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub fn now_playing() -> NowPlaying {
+    NOW_PLAYING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Send a play/pause/next/previous command to the notch's media session.
+pub fn media_command(cmd: azr_platform::media::Command) {
+    if let Some(tx) = MEDIA_CMD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = tx.send(cmd);
+    }
+}
+
+/// Lets the notch hand its media command channel to the menu bar as it is built.
+pub trait TapCommands {
+    fn tap_commands(self) -> Self;
+}
+
+impl TapCommands for azr_platform::media::Media {
+    fn tap_commands(self) -> Self {
+        *MEDIA_CMD.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.commands.clone());
+        self
+    }
+}
+
 pub fn post_island(msg: u32) {
     let h = ISLAND.load(Ordering::Relaxed);
     if h != 0 {

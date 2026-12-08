@@ -218,6 +218,7 @@ enum Action {
     IconTintCustom,
     TerminalButton,
     WorkspacesButton,
+    BracketBar,
     NotchOn,
     HoverOpen,
     WinShadow,
@@ -2237,6 +2238,11 @@ impl Win {
                                 s.menubar_workspaces,
                                 Action::WorkspacesButton,
                             ),
+                            RowDef::Toggle(
+                                prefs::tr("Bracket style (Waybar look)"),
+                                s.menubar_bracket,
+                                Action::BracketBar,
+                            ),
                             RowDef::Segments(
                                 prefs::tr("Battery percentage"),
                                 vec![
@@ -3735,6 +3741,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 Some(Action::WorkspacesButton) => {
                     prefs::update(|s| s.menubar_workspaces = !s.menubar_workspaces)
+                }
+                Some(Action::BracketBar) => {
+                    prefs::update(|s| s.menubar_bracket = !s.menubar_bracket)
                 }
                 Some(Action::ClipHistory) => {
                     prefs::update(|s| s.clipboard_history = !s.clipboard_history)
