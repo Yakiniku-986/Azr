@@ -182,10 +182,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
         loop {
             if pending {
                 pending = false;
-                let current = manager
-                    .GetCurrentSession()
-                    .ok()
-                    .or_else(|| manager.GetSessions().ok().and_then(|v| v.GetAt(0).ok()));
+                let current = pick(&manager);
                 subs.follow(current.clone(), &tx_for_events);
                 let recheck = PROPS_DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed);
                 let snap = build(current.as_ref(), &mut art_state, recheck);
@@ -225,7 +222,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
 }
 
 fn act(manager: &GlobalSystemMediaTransportControlsSessionManager, cmd: Command) {
-    let Ok(s) = manager.GetCurrentSession() else {
+    let Some(s) = pick(manager) else {
         return;
     };
     match cmd {
@@ -415,4 +412,102 @@ pub fn resume_ids(ids: Vec<String>) {
             }
         }
     });
+}
+
+/// Players whose sessions Azr shows: Spotify, YouTube Music and YouTube.
+/// Browser sessions count only while a window titled "YouTube" is open,
+/// since a browser session doesn't say which site is playing.
+pub fn allowed(aumid: &str, youtube_open: impl FnOnce() -> bool) -> bool {
+    let id = aumid.to_ascii_lowercase();
+    // Spotify, the YouTube Music desktop app, and the YouTube / YouTube Music web apps.
+    const APPS: [&str; 4] = [
+        "spotify",
+        "youtube",
+        "cinhimbnkkaeohfgghhklpknlkffjgod",
+        "agimnkijcaahngcdmfeangaknmldooml",
+    ];
+    if APPS.iter().any(|a| id.contains(a)) {
+        return true;
+    }
+    const BROWSERS: [&str; 8] = [
+        "chrome",
+        "msedge",
+        "brave",
+        "firefox",
+        "308046b0af4a39cb",
+        "opera",
+        "vivaldi",
+        "thebrowsercompany",
+    ];
+    BROWSERS.iter().any(|b| id.contains(b)) && youtube_open()
+}
+
+fn youtube_window_open() -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+        if !IsWindowVisible(h).as_bool() {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(h, &mut buf).max(0) as usize;
+        if String::from_utf16_lossy(&buf[..n]).contains("YouTube") {
+            *(lp.0 as *mut bool) = true;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut found = false;
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut bool as isize));
+    }
+    found
+}
+
+fn session_allowed(s: &GlobalSystemMediaTransportControlsSession) -> bool {
+    let id = s
+        .SourceAppUserModelId()
+        .map(|h| h.to_string())
+        .unwrap_or_default();
+    allowed(&id, youtube_window_open)
+}
+
+/// The session to show: the system's current one when it's an allowed player,
+/// else a playing allowed session, else any allowed session.
+fn pick(
+    manager: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Option<GlobalSystemMediaTransportControlsSession> {
+    if let Some(s) = manager.GetCurrentSession().ok().filter(session_allowed) {
+        return Some(s);
+    }
+    let list: Vec<_> = manager
+        .GetSessions()
+        .ok()?
+        .into_iter()
+        .filter(session_allowed)
+        .collect();
+    let playing = |s: &GlobalSystemMediaTransportControlsSession| {
+        s.GetPlaybackInfo()
+            .and_then(|p| p.PlaybackStatus())
+            .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+    };
+    list.iter().find(|s| playing(s)).or(list.first()).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed;
+
+    #[test]
+    fn only_spotify_and_youtube_players_are_shown() {
+        assert!(allowed("Spotify.exe", || false));
+        assert!(allowed("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", || false));
+        assert!(allowed("com.github.th-ch.youtube-music", || false));
+        assert!(allowed("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", || false));
+        assert!(allowed("Chrome", || true));
+        assert!(!allowed("Chrome", || false));
+        assert!(!allowed("Riot Client", || true));
+        assert!(!allowed("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", || true));
+    }
 }

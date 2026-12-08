@@ -40,7 +40,7 @@ pub const THEMES: [Theme; 7] = [
     t("Nord", [46, 52, 64], [136, 192, 208], [216, 222, 233], [163, 190, 140]),
     t("Catppuccin", [30, 30, 46], [203, 166, 247], [205, 214, 244], [166, 227, 161]),
     t("Tokyo Night", [26, 27, 38], [122, 162, 247], [192, 202, 245], [158, 206, 106]),
-    t("RosÃ© Pine", [25, 23, 36], [235, 188, 186], [224, 222, 244], [156, 207, 216]),
+    t("Ros\u{e9} Pine", [25, 23, 36], [235, 188, 186], [224, 222, 244], [156, 207, 216]),
     t("Everforest", [45, 53, 59], [167, 192, 128], [211, 198, 170], [131, 192, 146]),
 ];
 
@@ -168,18 +168,18 @@ impl SavedLook {
     }
 }
 
-/// Switch to theme `index` (0 = classic). Leaving classic remembers the
-/// classic settings; returning to it restores them.
+/// Switch to theme `index` (0 = classic). Classic puts everything a theme
+/// changes back to Azr's own defaults: the normal menu bar, the attached
+/// notch, round corners and untinted dock icons.
 pub fn apply(s: &mut Settings, index: u8) {
     let index = index.min(WALLPAPER);
-    if index == s.ui_theme || (index == WALLPAPER && s.wall_palette.is_none()) {
+    let reclassic = index == 0 && SavedLook::of(s) != SavedLook::of(&Settings::default());
+    if (index == s.ui_theme && !reclassic) || (index == WALLPAPER && s.wall_palette.is_none()) {
         return;
     }
     if index == 0 {
-        match s.classic.take() {
-            Some(saved) => saved.restore(s),
-            None => s.menubar_bracket = false,
-        }
+        SavedLook::of(&Settings::default()).restore(s);
+        s.classic = None;
         s.ui_theme = 0;
         return;
     }
@@ -216,12 +216,11 @@ mod tests {
     }
 
     #[test]
-    fn switching_themes_and_back_restores_the_classic_settings() {
+    fn classic_puts_back_azrs_own_look() {
         let mut s = Settings::default();
         s.dock_round = 41;
-        s.notch_round = 59;
+        s.menubar_bracket = true;
         s.icon_tint = 3;
-        let before = s;
         apply(&mut s, 1);
         assert!(s.menubar_bracket && s.notch_island);
         assert_eq!(s.tint(), THEMES[0].edge);
@@ -229,8 +228,12 @@ mod tests {
         assert_eq!(s.tint(), THEMES[3].edge);
         apply(&mut s, 0);
         assert_eq!(s.ui_theme, 0);
-        assert_eq!(SavedLook::of(&s), SavedLook::of(&before));
-        assert!(s.classic.is_none());
+        assert_eq!(SavedLook::of(&s), SavedLook::of(&Settings::default()));
+        assert!(!s.menubar_bracket && s.classic.is_none());
+        // Picking Classic again while already classic still resets a leftover bracket bar.
+        s.menubar_bracket = true;
+        apply(&mut s, 0);
+        assert!(!s.menubar_bracket);
     }
 
     #[test]
