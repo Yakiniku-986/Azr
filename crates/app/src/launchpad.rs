@@ -1,5 +1,6 @@
 use azr_core::spotlight::Mode;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -44,43 +45,63 @@ impl WinTap {
 }
 
 thread_local! {
-    static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
+    // Lives on the hook thread, where `key_proc` runs.
     static TAP: Cell<WinTap> = Cell::new(WinTap::default());
-    static TARGET: Cell<HWND> = Cell::new(HWND::default());
 }
+
+/// Window that receives `WM_WINDOWS_TAP`.
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+/// Thread running the hook, or 0 when it is off.
+static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 
 pub fn init(_comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
+/// Catch a lone Windows key press. The hook runs on a thread of its own
+/// that does nothing else, so it always answers Windows in time: a hook on
+/// the busy UI thread could be too slow, letting Start open, and Windows
+/// quietly removes a hook that keeps timing out.
 pub fn bind_windows_key(hwnd: HWND, enabled: bool) {
     if !enabled {
         shutdown();
         return;
     }
-    TARGET.set(hwnd);
-    HOOK.with(|slot| {
-        if slot.get().is_none() {
-            unsafe {
-                let module = GetModuleHandleW(None).ok().map(Into::into);
-                match SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_proc), module, 0) {
-                    Ok(hook) => slot.set(Some(hook)),
-                    Err(e) => {
-                        azr_platform::log::line("launchpad", &format!("Windows key hook: {e}"))
-                    }
-                }
+    TARGET.store(hwnd.0 as isize, Ordering::Relaxed);
+    if HOOK_THREAD.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let module = GetModuleHandleW(None).ok().map(Into::into);
+        let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_proc), module, 0) {
+            Ok(h) => h,
+            Err(e) => {
+                azr_platform::log::line("launchpad", &format!("Windows key hook: {e}"));
+                let _ = tx.send(0);
+                return;
             }
+        };
+        let _ = tx.send(windows::Win32::System::Threading::GetCurrentThreadId());
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
+        let _ = UnhookWindowsHookEx(hook);
     });
+    if let Ok(tid) = rx.recv() {
+        HOOK_THREAD.store(tid, Ordering::Relaxed);
+    }
 }
 
 pub fn shutdown() {
-    if let Some(hook) = HOOK.take() {
+    let tid = HOOK_THREAD.swap(0, Ordering::Relaxed);
+    if tid != 0 {
         unsafe {
-            let _ = UnhookWindowsHookEx(hook);
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
         }
     }
-    TAP.set(WinTap::default());
 }
 
 pub fn shortcut_label() -> String {
@@ -203,7 +224,8 @@ unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     input(key.vkCode as u16, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
                 ];
                 if SendInput(&events, size_of::<INPUT>() as i32) == events.len() as u32 {
-                    let _ = PostMessageW(Some(TARGET.get()), WM_WINDOWS_TAP, WPARAM(0), LPARAM(0));
+                    let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+                    let _ = PostMessageW(Some(target), WM_WINDOWS_TAP, WPARAM(0), LPARAM(0));
                     return LRESULT(1);
                 }
             }
