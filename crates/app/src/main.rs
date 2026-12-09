@@ -33,6 +33,7 @@ mod strip;
 mod switcher;
 mod topmost;
 mod trayapps;
+mod traydrawer;
 mod updates;
 mod wallpick;
 mod walltrans;

@@ -2,16 +2,16 @@ use azr_core::marker::{Marker, Rect};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use windows::core::{w, BOOL};
+use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_SETSTATE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, SetWindowPos, ShowWindow, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT,
+    EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+    SetWindowPos, ShowWindow, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT,
 };
 
 const PRIMARY_CLASS: &str = "Shell_TrayWnd";
@@ -44,7 +44,8 @@ fn class_of(hwnd: HWND) -> String {
 }
 
 fn primary() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() }
+    // Skips Azr's own tray window, which shares the class.
+    crate::systray::explorer_tray()
 }
 
 fn secondaries() -> Vec<HWND> {
@@ -354,7 +355,10 @@ unsafe extern "system" fn enforcer(
         return;
     }
     let c = class_of(hwnd);
-    if (c == PRIMARY_CLASS || c == SECONDARY_CLASS) && !is_parked(hwnd) {
+    if (c == PRIMARY_CLASS || c == SECONDARY_CLASS)
+        && !crate::systray::is_host(hwnd)
+        && !is_parked(hwnd)
+    {
         park(hwnd);
     }
 }

@@ -80,6 +80,8 @@ const MEDIA_TEXT: u32 = 23;
 const PALETTE: u32 = 24;
 const BT: u32 = 25;
 const CLIP: u32 = 26;
+/// Opens the tray drawer (the hidden-icons flyout).
+const TRAYBOX: u32 = 27;
 /// Bracket mode always shows at least this many desktop numbers, like Waybar's
 /// persistent workspaces; clicking a missing one creates desktops up to it.
 const WS_MIN: usize = 6;
@@ -955,6 +957,8 @@ impl Bar {
     /// Waybar-style items: `[ logo app >_ ] [ 1 2 3 ] [ ♫ ▶ | artist ]` on the left,
     /// `[ CPU | RAM ] [ clock | status icons ]` on the right.
     fn bracket_items(&self) -> (Vec<LItem>, Vec<LItem>) {
+        // Collect tray icons from the start, so the drawer has them all.
+        azr_platform::systray::start();
         let d = self.dpi;
         let p = prefs::get();
         let pad = 5.0 * d;
@@ -1029,7 +1033,12 @@ impl Bar {
         }
         // The bell opens the Control Center (toggles, media, sliders, notifications).
         status.push(it(CTRL, icon));
+        // Tray drawer, then CPU/RAM, then the status group.
         let mut right = vec![
+            open.clone(),
+            it(TRAYBOX, icon),
+            close.clone(),
+            gap.clone(),
             open.clone(),
             it(STATS, t(&self.stats_text(), BAR_W)),
             close.clone(),
@@ -1576,6 +1585,17 @@ impl Bar {
             }
             // Segoe "Color" (palette), "Bluetooth", "Paste" (clipboard).
             PALETTE => self.draw_glyph("\u{E790}", cx, 13.0, 0.95),
+            // Chevron like Windows' hidden-icons button; flips while open.
+            TRAYBOX => self.draw_glyph(
+                if crate::traydrawer::is_open() {
+                    "\u{E70E}"
+                } else {
+                    "\u{E70D}"
+                },
+                cx,
+                12.0,
+                0.95,
+            ),
             BT => {
                 let op = if self.bt == Some(true) { 0.95 } else { 0.45 };
                 self.draw_glyph("\u{E702}", cx, 13.0, op)
@@ -2609,6 +2629,15 @@ impl Bar {
             }
             MEDIA_ICON => services::media_command(azr_platform::media::Command::Next),
             STATS => launch::task_manager(),
+            TRAYBOX => {
+                self.close_menu();
+                if let Some((x, w)) = self.rect_of(TRAYBOX) {
+                    let (bx, by) = (self.popup.rect.0, self.popup.rect.1);
+                    let anchor = (bx + x as i32, by, bx + (x + w) as i32, by + self.h);
+                    crate::traydrawer::toggle(&self.comp, anchor);
+                }
+                self.render();
+            }
             n if n >= WS0 && n < WS0 + WS_MAX as u32 => {
                 self.close_menu();
                 self.switch_desk((n - WS0) as usize);

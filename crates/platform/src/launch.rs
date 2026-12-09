@@ -349,7 +349,7 @@ pub fn toggle_start(was_open_at_press: bool) {
         tap(VK_ESCAPE);
     } else if !was_open_at_press {
         unsafe {
-            if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            if let Some(tray) = crate::systray::explorer_tray() {
                 let _ = PostMessageW(
                     Some(tray),
                     WM_SYSCOMMAND,

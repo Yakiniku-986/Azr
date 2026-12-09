@@ -31,6 +31,7 @@ pub mod sendsrv;
 pub mod shell;
 pub mod startup;
 pub mod sys;
+pub mod systray;
 pub mod text;
 pub mod time;
 pub mod tray;

@@ -480,7 +480,13 @@ pub fn accessible_input_mode(app: &TrayApp, parse: impl Fn(&str) -> Option<char>
             w!("NotifyIconOverflowWindow"),
             w!("TopLevelWindowForOverflowXamlIsland"),
         ] {
-            let Ok(window) = FindWindowW(class, PCWSTR::null()) else {
+            let found = if class == w!("Shell_TrayWnd") {
+                // Skips Azr's own tray window, which shares the class.
+                crate::systray::explorer_tray()
+            } else {
+                FindWindowW(class, PCWSTR::null()).ok()
+            };
+            let Some(window) = found else {
                 continue;
             };
             let mut roots = Vec::new();

@@ -241,6 +241,47 @@ fn load_shell(path: &str, px: i32) -> Option<Bitmap> {
     }
 }
 
+/// Pixels of an icon handle (a tray icon, say), fitted to `px`. The caller
+/// keeps the handle.
+pub fn from_hicon(hicon: isize, px: u32) -> Option<Bitmap> {
+    use windows::Win32::UI::WindowsAndMessaging::HICON;
+    if hicon == 0 {
+        return None;
+    }
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let source = factory.CreateBitmapFromHICON(HICON(hicon as *mut _)).ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &source,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .ok()?;
+        let (mut w, mut h) = (0, 0);
+        source.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > 1024 || h > 1024 {
+            return None;
+        }
+        let mut bgra = vec![0; (w * h * 4) as usize];
+        converter
+            .CopyPixels(std::ptr::null(), w * 4, &mut bgra)
+            .ok()?;
+        bgra.chunks_exact(4)
+            .any(|p| p[3] != 0)
+            .then(|| fit(Bitmap { w, h, bgra }, px.max(1)))
+    }
+}
+
 fn load_shell_icon(path: &str, px: i32) -> Option<Bitmap> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 
