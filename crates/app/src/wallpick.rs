@@ -15,6 +15,7 @@ use azr_ui::gfx::Gfx;
 use azr_ui::glass::GlassParams;
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 use windows::core::w;
@@ -29,7 +30,8 @@ use windows_numerics::{Vector2, Vector3};
 
 const WM_THUMB: u32 = WM_APP + 150;
 const WM_BIG: u32 = WM_APP + 151;
-const T_ANIM: usize = 1;
+/// One display frame, posted by the frame pump.
+const WM_FRAME: u32 = WM_APP + 152;
 const T_SETTLE: usize = 2;
 const TURN_MS: f32 = 380.0;
 const DEAL_MS: f32 = 620.0;
@@ -109,6 +111,42 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
 }
 
+/// The frame pump is running.
+static PUMPING: AtomicBool = AtomicBool::new(false);
+/// A frame message is waiting to be handled; no new one is posted until it is.
+static FRAME_DUE: AtomicBool = AtomicBool::new(false);
+/// Bumped for each new pump thread, so an older one stops.
+static PUMP_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Drive the animation once per display refresh: a thread waits for each
+/// composited frame (DwmFlush) and posts `WM_FRAME`, so cards move in step
+/// with the screen instead of a coarse 15 ms timer.
+fn pump(hwnd: HWND) {
+    if PUMPING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    FRAME_DUE.store(false, Ordering::Relaxed);
+    let mine = PUMP_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let h = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let current = || PUMP_GEN.load(Ordering::Relaxed) == mine;
+        while PUMPING.load(Ordering::Relaxed) && current() {
+            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            if current() && !FRAME_DUE.swap(true, Ordering::Relaxed) {
+                let ok = unsafe {
+                    PostMessageW(Some(HWND(h as *mut _)), WM_FRAME, WPARAM(0), LPARAM(0))
+                };
+                if ok.is_err() && current() {
+                    // The picker's window is gone.
+                    PUMPING.store(false, Ordering::Relaxed);
+                }
+            }
+        }
+    });
+}
+
 fn post(hwnd: isize, msg: u32) {
     unsafe {
         let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(0), LPARAM(0));
@@ -166,7 +204,7 @@ pub fn toggle(comp: &Compositor) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
-        SetTimer(Some(hwnd), T_ANIM, 15, None);
+        pump(hwnd);
     }
     with(|p| {
         p.layout();
@@ -179,7 +217,7 @@ fn close() {
         return;
     };
     unsafe {
-        let _ = KillTimer(Some(p.popup.hwnd), T_ANIM);
+        PUMPING.store(false, Ordering::Relaxed);
         let _ = KillTimer(Some(p.popup.hwnd), T_SETTLE);
         let _ = DestroyWindow(p.popup.hwnd);
     }
@@ -633,9 +671,7 @@ impl Picker {
     }
 
     fn start_timer(&self) {
-        unsafe {
-            SetTimer(Some(self.popup.hwnd), T_ANIM, 15, None);
-        }
+        pump(self.popup.hwnd);
     }
 
     fn request_big(&mut self) {
@@ -756,14 +792,8 @@ impl Picker {
                 .map(|b| wallpalette::extract(&b.bgra))
         });
         log::line("wallpick", &format!("set {}", path.display()));
-        std::thread::spawn(move || {
-            if !wallpaper::set(&path) {
-                log::line("wallpick", "setting the wallpaper failed");
-            }
-        });
-        if let Some(p) = palette {
-            prefs::update(|s| azr_core::theme::apply_wallpaper(s, p));
-        }
+        // Reveal the new wallpaper once the picker has gone; the theme follows it.
+        crate::walltrans::start(&self.comp, path, palette, CHOOSE_MS as u64 + 60);
         if i != self.front {
             self.pos = i as f32;
             self.target = i as f32;
@@ -815,7 +845,8 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
-        WM_TIMER if wp.0 == T_ANIM => {
+        WM_FRAME => {
+            FRAME_DUE.store(false, Ordering::Relaxed);
             let state = with(|p| {
                 let busy = p.layout();
                 (
@@ -826,9 +857,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             });
             match state {
                 Some((_, true)) => close(),
-                Some((false, _)) => {
-                    let _ = KillTimer(Some(h), T_ANIM);
-                }
+                Some((false, _)) => PUMPING.store(false, Ordering::Relaxed),
                 _ => {}
             }
             LRESULT(0)

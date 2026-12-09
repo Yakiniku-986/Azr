@@ -442,12 +442,21 @@ pub fn toggle_mode(mode: Mode) {
 
 pub fn toggle_launchpad_from_windows_key() {
     crate::mission::close();
-    toggle_mode_with_fullscreen(Mode::Apps, true);
+    // The Windows key opens the same search as Alt+Space, not the app library.
+    toggle_mode_with_fullscreen(Mode::Search, true);
 }
 
 fn toggle_mode_with_fullscreen(mode: Mode, allow_fullscreen: bool) {
     let started = std::time::Instant::now();
     if crate::fullscreen::on_pointer() && !allow_fullscreen {
+        return;
+    }
+    // The wallpaper theme has its own launcher in place of quick search.
+    if mode == Mode::Search && (crate::launcher::wanted() || crate::launcher::is_open()) {
+        close();
+        if let Some(comp) = CTL.with(|c| c.borrow().as_ref().map(|c| c.comp.clone())) {
+            crate::launcher::toggle(&comp);
+        }
         return;
     }
     let open_mode = SPOT.with(|c| c.borrow().as_ref().map(|s| s.mode));

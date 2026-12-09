@@ -2328,13 +2328,13 @@ impl Win {
                 let mut theme = vec![
                     RowDef::Choice(
                         prefs::tr("Theme"),
-                        std::iter::once(azr_core::theme::CLASSIC_NAME)
-                            .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
-                            .chain(s.wall_palette.map(|_| azr_core::theme::WALLPAPER_NAME))
-                            .enumerate()
-                            .map(|(i, name)| (name.to_string(), Action::UiTheme(i as u8)))
+                        std::iter::once((azr_core::theme::CLASSIC_NAME, 0))
+                            .chain(s.wall_palette.map(|_| {
+                                (azr_core::theme::WALLPAPER_NAME, azr_core::theme::WALLPAPER)
+                            }))
+                            .map(|(name, i)| (name.to_string(), Action::UiTheme(i)))
                             .collect(),
-                        s.ui_theme as usize,
+                        usize::from(s.ui_theme != 0),
                     ),
                     RowDef::Swatches(prefs::tr("Color"), accent_idx),
                     RowDef::Thumbs(

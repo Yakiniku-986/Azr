@@ -2467,18 +2467,20 @@ impl Bar {
 
     /// The theme picker at the top of the logo menu, current theme ticked.
     fn theme_items(&self) -> Vec<Item> {
-        let current = prefs::get().ui_theme as usize;
-        let names = std::iter::once(azr_core::theme::CLASSIC_NAME)
-            .chain(azr_core::theme::THEMES.iter().map(|t| t.name))
-            .chain(
-                prefs::get()
-                    .wall_palette
-                    .map(|_| azr_core::theme::WALLPAPER_NAME),
-            );
+        let current = prefs::get().ui_theme;
+        let names = [
+            (azr_core::theme::CLASSIC_NAME, 0),
+            (azr_core::theme::WALLPAPER_NAME, azr_core::theme::WALLPAPER),
+        ];
         let mut items = vec![Item::heading(&prefs::tr("Theme"))];
-        for (i, name) in names.enumerate() {
-            let mark = if i == current { "\u{2713} " } else { "    " };
-            items.push(Item::action(THEME_CMD + i, &format!("{mark}{name}"), true));
+        for (name, i) in names {
+            let on = if i == 0 { current == 0 } else { current != 0 };
+            let mark = if on { "\u{2713} " } else { "    " };
+            items.push(Item::action(
+                THEME_CMD + i as usize,
+                &format!("{mark}{name}"),
+                true,
+            ));
         }
         items.push(Item::action(
             WALL_CMD,
@@ -2625,6 +2627,10 @@ impl Bar {
         match cmd {
             c if (THEME_CMD..=THEME_CMD + azr_core::theme::WALLPAPER as usize).contains(&c) => {
                 let index = (c - THEME_CMD) as u8;
+                // No wallpaper chosen yet: pick one, which themes the desktop.
+                if index == azr_core::theme::WALLPAPER && prefs::get().wall_palette.is_none() {
+                    return crate::wallpick::toggle(&self.comp);
+                }
                 return prefs::update(|s| azr_core::theme::apply(s, index));
             }
             WALL_CMD => return crate::wallpick::toggle(&self.comp),

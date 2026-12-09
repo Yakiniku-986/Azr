@@ -7,6 +7,7 @@ mod fullscreen;
 mod fx;
 mod hotcorners;
 mod hud;
+mod launcher;
 mod launchpad;
 mod macshortcuts;
 mod mainwin;
@@ -34,6 +35,7 @@ mod topmost;
 mod trayapps;
 mod updates;
 mod wallpick;
+mod walltrans;
 mod widgets;
 
 use azr_core::visibility::policy::Mode;
