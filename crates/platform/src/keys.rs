@@ -1,6 +1,6 @@
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
 
 pub const CTRL: u16 = 0x11;
@@ -120,10 +120,18 @@ fn key(vk: u16, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 wScan: 0,
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    KEYBD_EVENT_FLAGS(0)
+                dwFlags: {
+                    // The Windows keys and arrows are extended keys.
+                    let ext = if matches!(vk, 0x5B | 0x5C | 0x25..=0x28) {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        KEYBD_EVENT_FLAGS(0)
+                    };
+                    if up {
+                        KEYEVENTF_KEYUP | ext
+                    } else {
+                        ext
+                    }
                 },
                 time: 0,
                 dwExtraInfo: 0,

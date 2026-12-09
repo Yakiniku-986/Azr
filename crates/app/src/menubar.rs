@@ -1647,13 +1647,27 @@ impl Bar {
 
     fn switch_desk(&mut self, index: usize) {
         let count = self.desks.0.len().max(1);
+        // The keys go out from a worker thread, a beat apart: this thread runs
+        // Azr's Windows-key hook, and sending from here would stall it, so
+        // Explorer could miss the shortcut.
+        let send = |chord: [u16; 3], times: usize| {
+            std::thread::spawn(move || {
+                for _ in 0..times {
+                    keys::chord(&chord);
+                    std::thread::sleep(std::time::Duration::from_millis(160));
+                }
+            });
+        };
         if index >= count {
             // Win+Ctrl+D creates a desktop and moves to it; repeat up to the one asked for.
-            for _ in 0..(index + 1 - count) {
-                keys::chord(&[keys::WIN, keys::CTRL, 0x44]);
+            send([keys::WIN, keys::CTRL, 0x44], index + 1 - count);
+            // Show the new desktops straight away; the desktop timer confirms them.
+            while self.desks.0.len() <= index {
+                let n = self.desks.0.len() + 1;
+                self.desks.0.push(format!("Desktop {n}"));
             }
-            self.refresh_desks();
             self.desks.1 = index;
+            self.relayout();
             self.render();
             return;
         }
@@ -1661,9 +1675,11 @@ impl Bar {
         if delta == 0 {
             return;
         }
-        for _ in 0..delta.unsigned_abs() {
-            keys::chord(&[keys::WIN, keys::CTRL, if delta > 0 { 0x27 } else { 0x25 }]);
-        }
+        let arrow = if delta > 0 { 0x27 } else { 0x25 };
+        send(
+            [keys::WIN, keys::CTRL, arrow],
+            delta.unsigned_abs() as usize,
+        );
         self.desks.1 = index;
         self.render();
     }
