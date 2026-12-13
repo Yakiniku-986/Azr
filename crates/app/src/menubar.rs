@@ -135,6 +135,11 @@ struct Bar {
     bg: SpriteVisual,
     hair: SpriteVisual,
     cache: HashMap<String, (CompositionDrawingSurface, i32, i32)>,
+    /// Cache key of the CPU/RAM text on screen. It changes every few
+    /// seconds, so only the current one is kept in the cache.
+    stats_key: String,
+    /// The live values (CPU/RAM, media, drawer chevron) last drawn.
+    drawn: String,
     left: Vec<Placed>,
     right: Vec<Placed>,
     app: String,
@@ -479,6 +484,8 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         bg,
         hair,
         cache: HashMap::new(),
+        stats_key: String::new(),
+        drawn: String::new(),
         left: vec![],
         right: vec![],
         app: String::new(),
@@ -1051,6 +1058,19 @@ impl Bar {
         (left, right)
     }
 
+    /// What the bracket bar shows that changes on its own.
+    fn live(&self) -> String {
+        let now = services::now_playing();
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.stats_text(),
+            media_label(&now),
+            now.playing,
+            now.has_media,
+            crate::traydrawer::is_open()
+        )
+    }
+
     fn stats_text(&self) -> String {
         format!("CPU:{:>2}% | RAM:{:>2}%", self.cpu, self.ram)
     }
@@ -1385,6 +1405,11 @@ impl Bar {
             + 2.0
     }
 
+    fn small_key(&self, text: &str, size: f32, weight: i32, rgb: [u8; 3]) -> String {
+        let px = (size * self.dpi).round() as i32;
+        format!("st|{px}|{weight}|{rgb:?}|{text}")
+    }
+
     fn small_text(
         &mut self,
         text: &str,
@@ -1396,7 +1421,7 @@ impl Bar {
         op: f32,
     ) {
         let px = (size * self.dpi).round() as i32;
-        let key = format!("st|{px}|{weight}|{rgb:?}|{text}");
+        let key = self.small_key(text, size, weight, rgb);
         let (surf, tw, th) = match self.cache.get(&key).cloned() {
             Some(v) => v,
             None => {
@@ -1565,6 +1590,12 @@ impl Bar {
             B_SEP => self.small_text("|", 13.0, BAR_W, edge, cx, cy, 0.75),
             STATS => {
                 let s = self.stats_text();
+                // Drop the previous reading so the cache does not fill up.
+                let key = self.small_key(&s, 13.0, BAR_W, pal().text);
+                if key != self.stats_key {
+                    let old = std::mem::replace(&mut self.stats_key, key);
+                    self.cache.remove(&old);
+                }
                 self.small_text(&s, 13.0, BAR_W, pal().text, cx, cy, 1.0)
             }
             // Segoe "MusicNote", then "Pause" / "Play".
@@ -1791,6 +1822,7 @@ impl Bar {
         if self.fullscreen {
             return;
         }
+        self.drawn = self.live();
         if let Ok(k) = self.layer.Children() {
             let _ = k.RemoveAll();
         }
@@ -3121,8 +3153,11 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             with_bar(|b| {
                 if bracket() && b.open.is_none() {
                     b.sample_stats();
-                    b.relayout();
-                    b.render();
+                    // Redraw only when something shown has changed.
+                    if b.live() != b.drawn {
+                        b.relayout();
+                        b.render();
+                    }
                 }
             });
             LRESULT(0)
@@ -3139,7 +3174,14 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER if wp.0 == T_INPUT => {
             with_bar(|b| {
-                let _ = SetTimer(Some(hwnd), T_INPUT, 650, None);
+                // Watch closely only while an input app (EVKey, UniKey...)
+                // runs; otherwise just look for one every few seconds.
+                let ms = if b.input_utility.is_some() {
+                    650
+                } else {
+                    5_000
+                };
+                let _ = SetTimer(Some(hwnd), T_INPUT, ms, None);
                 b.refresh_input_utility();
             });
             LRESULT(0)
