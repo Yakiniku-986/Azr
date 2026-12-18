@@ -200,6 +200,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     match msg {
         crate::prefs::WM_PREFS => {
             apply_autostart();
+            crate::riotheme::sync();
             if TAKEOVER_ALLOWED.load(Ordering::Relaxed) {
                 let p = crate::prefs::get();
                 let want = p.takeover && p.dock_enabled;

@@ -21,6 +21,7 @@ mod paths;
 mod popup;
 mod power;
 mod prefs;
+mod riotheme;
 mod services;
 mod settings_win;
 mod shortcuts;
@@ -189,6 +190,9 @@ fn main() {
     }
 
     let first_launch = prefs::init();
+    // Bring Rio's colours in line with the theme, in case it changed while
+    // Azr was off.
+    riotheme::sync();
     let pref = prefs::get();
     let host = match azr_ui::host::Host::new() {
         Ok(h) => h,
