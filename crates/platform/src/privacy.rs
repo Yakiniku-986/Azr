@@ -13,7 +13,7 @@ pub struct InUse {
     pub app: String,
 }
 
-fn subkeys(path: &str) -> Vec<String> {
+pub(crate) fn subkeys(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     unsafe {
         let mut key = HKEY::default();

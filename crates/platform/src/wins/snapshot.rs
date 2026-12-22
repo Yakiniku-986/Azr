@@ -9,7 +9,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+};
 
 const DWMWA_TRANSITIONS_FORCEDISABLED: i32 = 3;
 const DWMWA_EXTENDED_FRAME_BOUNDS: i32 = 9;
@@ -50,10 +52,32 @@ pub fn frame_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
+fn same_exe(a: &str, b: &str) -> bool {
+    let name = |p: &str| p.rsplit('\\').next().unwrap_or(p).to_lowercase();
+    name(a) == name(b)
+}
+
+/// Whether Windows lists this window's program as a game. Matched by file name
+/// because games like Roblox move to a new folder with every update.
+fn is_game(h: HWND) -> bool {
+    const GAMES: &str = r"System\GameConfigStore\Children";
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let Some(exe) = super::enumerate::exe_path_of_pid(pid) else {
+        return true; // A protected program hides its path; leave it alone too.
+    };
+    crate::privacy::subkeys(GAMES).iter().any(|key| {
+        crate::dlwatch::reg_str(&format!(r"{GAMES}\{key}"), "MatchedExeFullPath")
+            .is_some_and(|game| same_exe(&game, &exe))
+    })
+}
+
+/// A picture of the window, or `None` if it cannot be taken. Games are skipped:
+/// `PrintWindow` makes the window redraw itself, which can flash white.
 pub fn capture(hwnd: isize, shrink: u32) -> Option<Shot> {
     unsafe {
         let h = HWND(hwnd as *mut _);
-        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || is_game(h) {
             return None;
         }
         let mut wr = RECT::default();
@@ -174,4 +198,21 @@ fn corner_alpha(x: f32, y: f32, w: f32, h: f32, r: f32) -> u8 {
     }
     let d = (dx * dx + dy * dy).sqrt();
     ((r - d + 0.5).clamp(0.0, 1.0) * 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_is_recognised_after_an_update_moves_it() {
+        assert!(same_exe(
+            r"C:\Roblox\Versions\version-1\RobloxPlayerBeta.exe",
+            r"C:\Roblox\Versions\version-2\robloxplayerbeta.EXE"
+        ));
+        assert!(!same_exe(
+            r"C:\Roblox\RobloxPlayerBeta.exe",
+            r"C:\Roblox\RobloxStudioBeta.exe"
+        ));
+    }
 }

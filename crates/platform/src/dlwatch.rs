@@ -121,7 +121,7 @@ mod store {
     pub const COMPLETED: i32 = 6;
 }
 
-fn reg_str(path: &str, name: &str) -> Option<String> {
+pub(crate) fn reg_str(path: &str, name: &str) -> Option<String> {
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
     unsafe {
