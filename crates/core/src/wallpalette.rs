@@ -48,6 +48,12 @@ fn hue_gap(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
+/// Too close to grey to have a hue. HSL saturation cannot tell: it calls the
+/// faint noise JPEGs leave in black or white fully saturated.
+fn colourless(c: [u8; 3]) -> bool {
+    c.iter().max().unwrap() - c.iter().min().unwrap() < 12
+}
+
 /// Build a palette from premultiplied (or opaque) BGRA pixels.
 pub fn extract(bgra: &[u8]) -> Palette {
     // Bucket colours at 4 bits per channel and average each bucket.
@@ -90,15 +96,20 @@ pub fn extract(bgra: &[u8]) -> Palette {
     let best = |skip_hue: Option<f32>| {
         clusters
             .iter()
-            .filter(|c| c.0 >= floor)
+            .filter(|c| c.0 >= floor && !colourless(c.1))
             .filter(|c| skip_hue.is_none_or(|h| hue_gap(hsl(c.1).0, h) >= 50.0))
             .filter(|c| hsl(c.1).1 >= 0.15)
             .max_by(|a, b| vivid(a).total_cmp(&vivid(b)))
             .map(|c| hsl(c.1))
     };
 
+    let main = best(None);
+    if main.is_none() && colourless(clusters[0].1) {
+        // Nothing to take a hue from: grey panels and borders, white accent.
+        return [[28; 3], [173; 3], [224; 3], [242; 3]];
+    }
     let dom = hsl(clusters[0].1);
-    let (eh, es, _) = best(None).unwrap_or((dom.0, 0.25, 0.5));
+    let (eh, es, _) = main.unwrap_or((dom.0, 0.25, 0.5));
     let (ah, as_, _) = best(Some(eh)).unwrap_or(((eh + 140.0) % 360.0, es, 0.5));
     let fill_hue = if dom.1 < 0.06 { eh } else { dom.0 };
     let fill_sat = if dom.1 < 0.06 {
@@ -173,6 +184,23 @@ mod tests {
                 assert!(contrast(c, fill) >= 4.5, "{c:?} on {fill:?}");
             }
         }
+    }
+
+    #[test]
+    fn colourless_wallpapers_get_grey_and_white() {
+        // The last two carry the faint colour noise JPEGs leave in black and white.
+        for px in [
+            image(&[[0, 0, 0], [255, 255, 255]]),
+            image(&[[128, 128, 128], [30, 30, 30]]),
+            image(&[[2, 0, 0], [0, 3, 1], [255, 250, 252]]),
+        ] {
+            for c in extract(&px) {
+                assert!(c[0] == c[1] && c[1] == c[2], "{c:?} is not grey");
+            }
+        }
+        // A little real colour still wins over a black background.
+        let [_, edge, ..] = extract(&image(&[[0, 0, 0], [0, 0, 0], [0, 0, 0], [230, 60, 40]]));
+        assert!(hsl(edge).1 > 0.4, "{edge:?}");
     }
 
     #[test]
